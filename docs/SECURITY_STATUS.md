@@ -32,8 +32,9 @@ Last verified: 2026-12-01. Scope: Meridian website, CRM, and the host bridge.
   rest with AES-256-GCM using `MFA_ENCRYPTION_KEY`; sign-in returns a 5-minute
   challenge token that is not an access token until a valid 6-digit code is
   verified. Website handoff and the legacy JWT exchange enforce the same
-  challenge, so a handoff cannot bypass MFA. Existing users remain password-only
-  until they enroll.
+  challenge, so a handoff cannot bypass MFA. Enabling MFA revokes existing
+  refresh tokens and issues a fresh one to the device that confirmed the code.
+  Existing users remain password-only until they enroll.
 - **Dependencies:** website production audit is clean after the `engine.io` and
   `ws` updates. GitHub Dependabot counts may lag npm audit and include dev-only
   advisories; review them periodically.

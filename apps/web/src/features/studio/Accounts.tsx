@@ -15,6 +15,7 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Avatar } from "../../components/ui/Avatar";
 import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
 import {
   Card,
   CardDescription,
@@ -23,6 +24,7 @@ import {
 } from "../../components/ui/Card";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Input } from "../../components/ui/Input";
+import { Modal } from "../../components/ui/Modal";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { queryKeys } from "../../lib/query";
 import { formatDate, relativeTime, useDebouncedValue } from "../../lib/utils";
@@ -63,6 +65,12 @@ export default function StudioAccountsPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const debouncedSearch = useDebouncedValue(search.trim(), 250);
+  const [confirmChange, setConfirmChange] = useState<{
+    account: StudioAccount;
+    input: StudioAccountUpdateInput;
+    title: string;
+    description: string;
+  } | null>(null);
 
   const accountsQuery = useQuery({
     queryKey: queryKeys.studio.accounts({
@@ -109,6 +117,32 @@ export default function StudioAccountsPage() {
 
   function patch(account: StudioAccount, input: StudioAccountUpdateInput) {
     updateAccount.mutate({ id: account.id, input });
+  }
+
+  function requestChange(
+    account: StudioAccount,
+    input: StudioAccountUpdateInput,
+  ) {
+    const removesAccess = input.canAccessCrm === false;
+    const deactivates = input.isActive === false;
+    if (!removesAccess && !deactivates) {
+      patch(account, input);
+      return;
+    }
+    setConfirmChange({
+      account,
+      input,
+      title: removesAccess ? "Remove CRM access?" : "Deactivate account?",
+      description: removesAccess
+        ? "This account will no longer be able to enter this CRM workspace. The public website account stays intact, and you can restore access at any time."
+        : "This account will be deactivated. Its website profile and history stay in place, and you can reactivate it at any time.",
+    });
+  }
+
+  function confirmPendingChange() {
+    if (!confirmChange) return;
+    patch(confirmChange.account, confirmChange.input);
+    setConfirmChange(null);
   }
 
   return (
@@ -238,7 +272,7 @@ export default function StudioAccountsPage() {
                               pending={pending}
                               label={`CRM access for ${account.email}`}
                               onChange={(value) =>
-                                patch(account, { canAccessCrm: value })
+                                requestChange(account, { canAccessCrm: value })
                               }
                             />
                             <AccessLabel>CRM</AccessLabel>
@@ -262,7 +296,7 @@ export default function StudioAccountsPage() {
                           pending={pending}
                           label={`Account active for ${account.email}`}
                           onChange={(value) =>
-                            patch(account, { isActive: value })
+                            requestChange(account, { isActive: value })
                           }
                         />
                       </td>
@@ -315,6 +349,37 @@ export default function StudioAccountsPage() {
           />
         </Card>
       )}
+
+      {confirmChange ? (
+        <Modal
+          open
+          onClose={() => setConfirmChange(null)}
+          title={confirmChange.title}
+          size="sm"
+          footer={
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => setConfirmChange(null)}
+              >
+                Cancel
+              </Button>
+              <Button variant="danger" onClick={confirmPendingChange}>
+                {confirmChange.input.canAccessCrm === false
+                  ? "Remove access"
+                  : "Deactivate account"}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm leading-relaxed text-muted">
+            <span className="break-all font-medium text-fg">
+              {confirmChange.account.email}
+            </span>{" "}
+            — {confirmChange.description}
+          </p>
+        </Modal>
+      ) : null}
     </div>
   );
 }

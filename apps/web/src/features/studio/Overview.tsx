@@ -10,11 +10,13 @@ import {
   Globe2,
   Mail,
   MessageSquare,
+  RefreshCw,
   Settings2,
   Sparkles,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
 import {
   Card,
   CardContent,
@@ -70,6 +72,15 @@ const QUICK_LINKS = [
     icon: Settings2,
   },
 ] as const;
+
+const INTEGRATION_LABELS: Record<string, string> = {
+  up: "Connected",
+  down: "Unavailable",
+  enabled: "Enabled",
+  disabled: "Disabled",
+  configured: "Configured",
+  missing: "Not configured",
+};
 
 function OverviewSkeleton() {
   return (
@@ -167,14 +178,28 @@ export default function StudioOverviewPage() {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <Card>
-          <CardHeader>
+          <CardHeader className="flex-col sm:flex-row">
             <div>
               <CardTitle>Integration health</CardTitle>
               <CardDescription>
                 The bridge between meridianstudios.org and this CRM.
               </CardDescription>
             </div>
-            <Badge tone="neutral">{formatDateTime(overview.generatedAt)}</Badge>
+            <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+              <span className="text-xs text-muted">
+                Last refreshed {formatDateTime(overview.generatedAt)}
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void overviewQuery.refetch()}
+                loading={overviewQuery.isFetching}
+                aria-label="Refresh overview"
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                Refresh
+              </Button>
+            </div>
           </CardHeader>
           <CardContent>
             <ul className="space-y-2.5">
@@ -185,7 +210,7 @@ export default function StudioOverviewPage() {
                 >
                   <span className="text-sm text-fg">{item.label}</span>
                   <Badge tone={integrationTone(item.status)}>
-                    {item.status}
+                    {INTEGRATION_LABELS[item.status] ?? item.status}
                   </Badge>
                 </li>
               ))}

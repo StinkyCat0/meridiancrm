@@ -35,6 +35,7 @@ import { Input } from "../../components/ui/Input";
 import { Modal } from "../../components/ui/Modal";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { Textarea } from "../../components/ui/Textarea";
+import { useAuth } from "../../lib/auth";
 import { queryKeys } from "../../lib/query";
 import { cn, formatDateTime, relativeTime } from "../../lib/utils";
 import { apiErrorMessage } from "../companies/lib";
@@ -277,6 +278,7 @@ function MessageItem({
 }
 
 export default function StudioChatPage() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [includeArchived, setIncludeArchived] = useState(false);
   const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
@@ -411,7 +413,10 @@ export default function StudioChatPage() {
     });
   }
 
-  const canPost = Boolean(selectedRoom) && !selectedRoom?.archived;
+  const canPost =
+    Boolean(selectedRoom) &&
+    !selectedRoom?.archived &&
+    !selectedRoom?.isReadOnly;
 
   return (
     <div className="space-y-4">
@@ -642,6 +647,19 @@ export default function StudioChatPage() {
                 onSubmit={handleSend}
                 className="border-t border-border p-3"
               >
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted">
+                  <span className="truncate">
+                    Posting as{" "}
+                    <span className="text-fg">
+                      {user?.email ?? "Unknown member"}
+                    </span>
+                  </span>
+                  {selectedRoom.archived
+                    ? "Archived room — posting is disabled."
+                    : selectedRoom.isReadOnly
+                      ? "Read-only room — posting is disabled."
+                      : null}
+                </div>
                 {replyTo ? (
                   <div className="mb-2 flex items-center justify-between gap-2 rounded-input border border-border bg-surface-2/50 px-3 py-1.5 text-xs text-muted">
                     <span className="truncate">
@@ -680,7 +698,7 @@ export default function StudioChatPage() {
                       selectedRoom.archived
                         ? "Archived rooms cannot receive messages."
                         : selectedRoom.isReadOnly
-                          ? "Read-only room — posting still available to CRM staff."
+                          ? "This room is read-only."
                           : `Message #${selectedRoom.name}`
                     }
                     aria-label="Message"

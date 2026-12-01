@@ -631,6 +631,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
       const { user, membership } = await resolveCrmIdentity(claims.email);
 
+      if (user.mfaEnabled) {
+        return reply.status(200).send({
+          mfaRequired: true,
+          challengeToken: await createMfaChallenge(user.id),
+          expiresIn: MFA_CHALLENGE_TTL_SECONDS,
+        });
+      }
+
       const role = membership.role as Role;
       const tokens = await createSession(
         user,
@@ -720,6 +728,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         }
 
         const { user, membership } = await resolveCrmIdentity(preview.email);
+
+        if (user.mfaEnabled) {
+          return reply.status(200).send({
+            mfaRequired: true,
+            challengeToken: await createMfaChallenge(user.id),
+            expiresIn: MFA_CHALLENGE_TTL_SECONDS,
+          });
+        }
+
         const role = membership.role as Role;
         const tokens = await createSession(
           user,

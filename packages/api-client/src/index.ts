@@ -921,15 +921,18 @@ const auth = {
       skipAuth: true,
       skipRefresh: true,
     }),
-  websiteHandoff: async (code: string): Promise<AuthSession> =>
-    storeSession(
-      await execute<AuthSession>("/auth/website/handoff", {
+  websiteHandoff: async (code: string): Promise<AuthSession | MfaChallenge> => {
+    const result = await execute<AuthSession | MfaChallenge>(
+      "/auth/website/handoff",
+      {
         method: "POST",
         body: { code },
         skipAuth: true,
         skipRefresh: true,
-      }),
-    ),
+      },
+    );
+    return "accessToken" in result ? storeSession(result) : result;
+  },
   getInvite: (token: string): Promise<InvitePreview> =>
     execute<InvitePreview>(`/auth/invite/${encodeURIComponent(token)}`),
   acceptInvite: async (input: AcceptInviteInput): Promise<AuthSession> =>

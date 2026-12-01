@@ -40,6 +40,10 @@ not an inline secret, is how the two files join. Never put secrets in the PM2 co
 repository. `ALLOW_PUBLIC_REGISTRATION=0` closes self-service signup, so the first owner must be
 bootstrapped explicitly.
 
+Do not export `NODE_ENV=production` or `JWT_SECRET` in an interactive shell on the host. In
+production the selected env file is loaded with `override: true`, so `crm.env` wins over inherited
+shell values; local commands should still set `NODE_ENV=development` explicitly.
+
 ### Bootstrap the owner
 
 Run migrations against the production database, then create the owner. The script is idempotent:
@@ -53,15 +57,15 @@ DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
   npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
 
 OWNER_EMAIL='owner@example.com' OWNER_NAME='Workspace Owner' \
-  OWNER_PASSWORD='<temporary-password-at-least-10-chars>' \
   WORKSPACE_NAME='Meridian Studio' WORKSPACE_SLUG='meridian-studio' \
   DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
   DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env \
-  npx tsx apps/api/scripts/create-owner.ts
+  scripts/create-owner.sh
 ```
 
-Do not leave the password in shell history; read it into the environment with `read -s` or a
-restricted env file, and rotate it after the first login.
+The wrapper prompts for the password with hidden input, clears inherited
+`JWT_SECRET`/website secrets, and uses the production env file. The password never appears in shell
+history or process arguments. Rotate it after the first login.
 
 ### Start under PM2
 

@@ -1,7 +1,13 @@
 import dotenv from "dotenv";
 import { randomBytes } from "node:crypto";
 
-dotenv.config({ path: process.env.DOTENV_CONFIG_PATH || ".env" });
+// In production the selected env file is authoritative: an interactive shell
+// may still export NODE_ENV=production or a stale JWT_SECRET, and those values
+// must not override the deployment file. In dev/test, process env wins.
+dotenv.config({
+  path: process.env.DOTENV_CONFIG_PATH || ".env",
+  override: process.env.NODE_ENV === "production",
+});
 
 const int = (value: string | undefined, fallback: number): number => {
   const parsed = Number.parseInt(value ?? "", 10);

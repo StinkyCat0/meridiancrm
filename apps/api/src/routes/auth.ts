@@ -5,6 +5,8 @@ import {
   acceptInviteSchema,
   changePasswordSchema,
   loginSchema,
+  mfaCodeSchema,
+  mfaVerifySchema,
   registerSchema,
   updateProfileSchema,
   websiteExchangeSchema,
@@ -39,6 +41,16 @@ import {
   unauthorized,
 } from "../lib/http.js";
 import { prisma } from "../lib/db.js";
+import {
+  MFA_CHALLENGE_TTL_SECONDS,
+  createMfaChallenge,
+  decryptSecret,
+  encryptSecret,
+  generateSecret,
+  otpauthUrl,
+  verifyMfaChallenge,
+  verifyTotp,
+} from "../lib/mfa.js";
 import {
   WebsiteSsoError,
   verifyWebsiteToken,
@@ -335,6 +347,15 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       if (!membership)
         throw unauthorized("This account is not attached to a workspace");
 
+      if (user.mfaEnabled) {
+        const challengeToken = await createMfaChallenge(user.id);
+        return reply.status(200).send({
+          mfaRequired: true,
+          challengeToken,
+          expiresIn: MFA_CHALLENGE_TTL_SECONDS,
+        });
+      }
+
       const role = membership.role as Role;
       const tokens = await createSession(
         user,
@@ -347,6 +368,222 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply
         .status(200)
         .send(sessionBody(tokens, user, membership.workspace, role));
+    },
+  );
+
+  app.post(
+    "/auth/mfa/verify",
+    {
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Complete an MFA challenge and start a session",
+      },
+    },
+    async (request, reply) => {
+      const body = parseOrThrow(mfaVerifySchema, request.body);
+      const userId = await verifyMfaChallenge(body.challengeToken);
+
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: {
+          memberships: {
+            include: { workspace: true },
+            orderBy: { createdAt: "asc" },
+            take: 1,
+          },
+        },
+      });
+      if (!user)
+        throw unauthorized("This verification challenge is invalid or expired");
+      const membership = user.memberships[0];
+      if (!membership)
+        throw forbidden("This account is not attached to a workspace");
+      if (!user.mfaEnabled || !user.mfaSecret)
+        throw unauthorized("This verification challenge is invalid or expired");
+
+      let codeOk = false;
+      try {
+        codeOk = verifyTotp(decryptSecret(user.mfaSecret), body.code);
+      } catch {
+        codeOk = false;
+      }
+      if (!codeOk) throw unauthorized("Invalid verification code");
+
+      const role = membership.role as Role;
+      const tokens = await createSession(
+        user,
+        membership.workspaceId,
+        role,
+        userAgentOf(request),
+      );
+      setRefreshCookie(reply, tokens.refreshToken);
+
+      await audit({
+        workspaceId: membership.workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_verified",
+        entityType: "user",
+        entityId: user.id,
+      });
+
+      return reply
+        .status(200)
+        .send(sessionBody(tokens, user, membership.workspace, role));
+    },
+  );
+
+  app.get(
+    "/auth/mfa",
+    {
+      preHandler: authenticate,
+      schema: {
+        tags: ["auth"],
+        summary: "Whether MFA is enabled for the current user",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const user = await prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: { mfaEnabled: true },
+      });
+      if (!user) throw unauthorized();
+      return reply.status(200).send({ enabled: user.mfaEnabled });
+    },
+  );
+
+  app.post(
+    "/auth/mfa/setup",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Generate a pending TOTP secret and provisioning URI",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user) throw unauthorized();
+      if (user.mfaEnabled) throw conflict("MFA is already enabled");
+
+      const secret = generateSecret();
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          mfaSecret: encryptSecret(secret),
+          mfaEnabled: false,
+          mfaEnabledAt: null,
+        },
+      });
+
+      await audit({
+        workspaceId: auth.workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_setup",
+        entityType: "user",
+        entityId: user.id,
+      });
+
+      return reply.status(200).send({
+        secret,
+        otpauthUrl: otpauthUrl(user.email, secret),
+      });
+    },
+  );
+
+  app.post(
+    "/auth/mfa/enable",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Confirm the pending secret with a TOTP code",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const body = parseOrThrow(mfaCodeSchema, request.body);
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user) throw unauthorized();
+      if (user.mfaEnabled) throw conflict("MFA is already enabled");
+      if (!user.mfaSecret) {
+        throw conflict("Start MFA setup before enabling it");
+      }
+
+      let codeOk = false;
+      try {
+        codeOk = verifyTotp(decryptSecret(user.mfaSecret), body.code);
+      } catch {
+        codeOk = false;
+      }
+      if (!codeOk) throw unauthorized("Invalid verification code");
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { mfaEnabled: true, mfaEnabledAt: new Date() },
+      });
+
+      await audit({
+        workspaceId: auth.workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_enabled",
+        entityType: "user",
+        entityId: user.id,
+      });
+
+      return reply.status(200).send({ enabled: true });
+    },
+  );
+
+  app.post(
+    "/auth/mfa/disable",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Turn off MFA after confirming a TOTP code",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const body = parseOrThrow(mfaCodeSchema, request.body);
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user) throw unauthorized();
+      if (!user.mfaEnabled || !user.mfaSecret) {
+        throw conflict("MFA is not enabled");
+      }
+
+      let codeOk = false;
+      try {
+        codeOk = verifyTotp(decryptSecret(user.mfaSecret), body.code);
+      } catch {
+        codeOk = false;
+      }
+      if (!codeOk) throw unauthorized("Invalid verification code");
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { mfaEnabled: false, mfaSecret: null, mfaEnabledAt: null },
+      });
+
+      await audit({
+        workspaceId: auth.workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_disabled",
+        entityType: "user",
+        entityId: user.id,
+      });
+
+      return reply.status(200).send({ enabled: false });
     },
   );
 

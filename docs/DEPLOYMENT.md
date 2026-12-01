@@ -74,7 +74,7 @@ cd /home/ssourin/Projects/meridianCRM
 DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
   npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
 npm run build
-rsync -a --delete apps/web/dist/ /usr/share/nginx/crm.meridianstudios.org/
+rsync -a --delete --chmod=D755,F644 apps/web/dist/ /usr/share/nginx/crm.meridianstudios.org/
 pm2 start deploy/pm2/crm.config.cjs --only meridian-crm --env production
 pm2 save
 curl -fsS http://127.0.0.1:4000/api/v1/health

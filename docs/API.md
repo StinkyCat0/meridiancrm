@@ -120,6 +120,14 @@ Every non-2xx JSON response uses one envelope:
 | POST   | `/auth/accept-invite`           | no     | Accept invite with token, name, password; start session (201). Password min 10 chars; email must not already have an account. |
 | POST   | `/auth/website/handoff/preview` | no     | Inspect a website handoff `code` without consuming it. Rate limited to 10/minute.                                             |
 | POST   | `/auth/website/handoff`         | no     | Consume a website handoff `code` and start a CRM session (200). Rate limited to 10/minute.                                    |
+| POST   | `/auth/mfa/verify`              | no     | Exchange a password-step MFA challenge plus a 6-digit code for a session. Rate limited to 10/minute.                          |
+| GET    | `/auth/mfa`                     | yes    | Whether MFA is enabled for the current user.                                                                                  |
+| POST   | `/auth/mfa/setup`               | yes    | Generate a pending TOTP secret and `otpauth://` URL. 409 if already enabled. Rate limited to 10/minute.                       |
+| POST   | `/auth/mfa/enable`              | yes    | Enable MFA after verifying the current 6-digit code. Rate limited to 10/minute.                                               |
+| POST   | `/auth/mfa/disable`             | yes    | Disable MFA after verifying the current 6-digit code. Rate limited to 10/minute.                                              |
+
+When MFA is enabled, `POST /auth/login` returns `{ mfaRequired: true, challengeToken, expiresIn: 300 }`
+instead of a session. The challenge token is not an access token and cannot call protected routes.
 
 ### Workspace, members, invites, audit
 

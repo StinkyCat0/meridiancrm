@@ -28,6 +28,10 @@ Last verified: 2026-12-01. Scope: Meridian website, CRM, and the host bridge.
   using `scripts/backup-sqlite.sh`; the first verified snapshot is in
   `/home/ssourin/meridian-crm-backups`. Website MongoDB is managed by the provider;
   take a provider snapshot before schema-changing work.
+- **MFA:** opt-in TOTP is implemented for CRM accounts. Secrets are encrypted at
+  rest with AES-256-GCM using `MFA_ENCRYPTION_KEY`; sign-in returns a 5-minute
+  challenge token that is not an access token until a valid 6-digit code is
+  verified. Existing users remain password-only until they enroll.
 - **Dependencies:** website production audit is clean after the `engine.io` and
   `ws` updates. GitHub Dependabot counts may lag npm audit and include dev-only
   advisories; review them periodically.
@@ -40,8 +44,11 @@ Last verified: 2026-12-01. Scope: Meridian website, CRM, and the host bridge.
    update `apps/api/.env` via `scripts/set-mongo-uri.sh`, verify with
    `NODE_ENV=production npm run verify:mongo`, then rotate/deactivate `ssourin`.
    The current user cannot create users or change its own password (`Unauthorized`).
-2. **MFA.** The CRM supports password authentication only. Add TOTP or WebAuthn for
-   OWNER/ADMIN accounts before onboarding a real client team.
+2. **MFA enrollment.** TOTP is implemented and tested, but the production owner has
+   not enrolled yet. Enroll from Settings → Two-factor authentication, store the
+   secret in an authenticator, and keep an offline copy. Recovery codes are not
+   implemented; a lost authenticator requires a server-side disable (clear
+   `mfaEnabled`/`mfaSecret` on the user after identity verification).
 3. **Managed Mongo backups.** Confirm the provider snapshot schedule and retention;
    the repository does not automate Atlas backups.
 4. **Website CSP.** The live site uses a report-only policy because of Stripe,

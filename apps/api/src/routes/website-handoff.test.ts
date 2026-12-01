@@ -12,7 +12,9 @@ import {
 import type { FastifyInstance } from "fastify";
 import { config } from "../config.js";
 import { prisma } from "../lib/db.js";
+import { generateTotp } from "../lib/mfa.js";
 import {
+  authHeaders,
   createTestApp,
   registerAccount,
   resetDatabase,
@@ -159,6 +161,53 @@ describe("POST /auth/website/handoff", () => {
     expect(JSON.parse(entry?.metadata ?? "{}")).toEqual({
       websiteUserId: previewPayload.websiteUserId,
     });
+  });
+
+  it("requires MFA after consuming a website handoff for an MFA user", async () => {
+    const account = await registerAccount(app, {
+      email: previewPayload.email,
+    });
+
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/mfa/setup",
+      headers: authHeaders(account),
+    });
+    const secret = (setup.json() as { secret: string }).secret;
+    const enable = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/mfa/enable",
+      headers: authHeaders(account),
+      payload: { code: generateTotp(secret) },
+    });
+    expect(enable.statusCode).toBe(200);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(previewPayload));
+    const response = await handoff();
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json() as {
+      mfaRequired?: boolean;
+      challengeToken?: string;
+      accessToken?: string;
+    };
+    expect(body.mfaRequired).toBe(true);
+    expect(body.challengeToken).toEqual(expect.any(String));
+    expect(body.accessToken).toBeUndefined();
+    expect(
+      response.cookies.some((cookie) => cookie.name === "meridian_refresh"),
+    ).toBe(false);
+
+    const verify = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/mfa/verify",
+      payload: {
+        challengeToken: body.challengeToken,
+        code: generateTotp(secret),
+      },
+    });
+    expect(verify.statusCode).toBe(200);
+    expect(verify.json().accessToken).toEqual(expect.any(String));
   });
 
   it("returns 401 for an invalid code", async () => {

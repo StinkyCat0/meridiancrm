@@ -326,6 +326,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (request, reply) => {
+      if (!config.passwordLoginEnabled) {
+        throw notFound("Password login");
+      }
+
       const body = parseOrThrow(loginSchema, request.body);
       const email = body.email.trim().toLowerCase();
 

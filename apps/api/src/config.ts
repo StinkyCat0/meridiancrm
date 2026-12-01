@@ -116,6 +116,11 @@ export const config = {
     process.env.ALLOW_PUBLIC_REGISTRATION !== undefined
       ? process.env.ALLOW_PUBLIC_REGISTRATION === "1"
       : !isProduction,
+  /**
+   * Direct CRM email/password login is disabled unless explicitly enabled.
+   * Production and demo staff enter through the website handoff only.
+   */
+  passwordLoginEnabled: process.env.ALLOW_PASSWORD_LOGIN === "1",
   webAppUrl: process.env.WEB_APP_URL ?? "http://localhost:5173",
   websiteIntakeSecret: resolveIntakeSecret(),
   websiteIntakeWorkspaceSlug:

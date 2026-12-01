@@ -11,6 +11,7 @@ export default defineConfig({
       WEBSITE_JWT_SECRET:
         "test-website-secret-that-is-long-enough-for-hs256-signing",
       SEED_DEMO: "0",
+      ALLOW_PASSWORD_LOGIN: "1",
       WEBSITE_INTAKE_SECRET: "test-website-intake-secret-4f8a1c9e2b7d",
       WEBSITE_INTAKE_WORKSPACE_SLUG: "test-intake-workspace",
     },

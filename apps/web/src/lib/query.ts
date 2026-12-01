@@ -18,6 +18,7 @@ export const queryKeys = {
   auth: {
     me: ["auth", "me"] as const,
     invite: (token: string) => ["auth", "invite", token] as const,
+    mfaStatus: ["auth", "mfa", "status"] as const,
     websiteHandoff: (code: string) =>
       ["auth", "website-handoff", code] as const,
   },

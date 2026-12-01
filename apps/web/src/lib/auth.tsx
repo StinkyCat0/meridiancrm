@@ -10,6 +10,8 @@ import {
   atLeast,
   type AuthSession as Session,
   type MeResponse,
+  type MfaChallenge,
+  type MfaVerifyInput,
   type PublicUser,
   type Role,
   type WorkspaceSummary,
@@ -42,7 +44,13 @@ const initialState: AuthState = {
 
 export interface AuthContextValue extends AuthState {
   loading: boolean;
-  login: (input: LoginInput) => Promise<Session>;
+  /**
+   * Signs in with email and password. Accounts with TOTP MFA receive a
+   * challenge instead of a session and must then call `verifyMfa`.
+   */
+  login: (input: LoginInput) => Promise<Session | MfaChallenge>;
+  /** Completes the second step of a TOTP MFA sign-in. */
+  verifyMfa: (input: MfaVerifyInput) => Promise<Session>;
   register: (input: RegisterInput) => Promise<Session>;
   acceptInvite: (input: AcceptInviteInput) => Promise<Session>;
   /** Completes a one-time website → CRM login handoff with its code. */
@@ -132,7 +140,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(
-    async (input: LoginInput) => establish(await api.auth.login(input)),
+    async (input: LoginInput): Promise<Session | MfaChallenge> => {
+      const result = await api.auth.login(input);
+      // A challenge is not a session: leave the provider state untouched
+      // until the caller completes `verifyMfa`.
+      if ("mfaRequired" in result) return result;
+      return establish(result);
+    },
+    [establish],
+  );
+
+  const verifyMfa = useCallback(
+    async (input: MfaVerifyInput): Promise<Session> =>
+      establish(await api.auth.verifyMfa(input)),
     [establish],
   );
 
@@ -167,6 +187,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ...state,
       loading,
       login,
+      verifyMfa,
       register,
       acceptInvite,
       acceptWebsiteHandoff,
@@ -177,6 +198,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       state,
       loading,
       login,
+      verifyMfa,
       register,
       acceptInvite,
       acceptWebsiteHandoff,

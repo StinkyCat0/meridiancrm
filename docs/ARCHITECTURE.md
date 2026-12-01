@@ -297,9 +297,10 @@ themselves.
 ## Authentication flow
 
 ```text
-register/login
-  -> verify scrypt password hash
-  -> issue access JWT (15m, HS256, issuer meridian-crm) + opaque refresh token
+website login
+  -> website mints a one-time handoff code for a verified CRM-enabled account
+  -> CRM consumes the code and resolves the local User + Membership
+  -> optional TOTP challenge, then issue access JWT (15m) + opaque refresh token
   -> store SHA-256(refresh) in RefreshToken with expiry, return cookie
 
 request

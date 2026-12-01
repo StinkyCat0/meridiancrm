@@ -8,24 +8,24 @@ Amounts are integer cents. Dates are ISO 8601 strings. Ids are cuid strings.
 
 ## Authentication
 
-Access tokens are bearer JWTs valid for 15 minutes. Refresh tokens are opaque, rotated on use, and
-delivered as an httpOnly cookie scoped to `/api/v1/auth`; the cookie is set automatically, so a
-browser client only needs `credentials: "include"`.
+The CRM does not collect passwords in production. Staff sign in at the Meridian website
+(`https://meridianstudios.org/login`); verified users with `access.canAccessCrm` are redirected to
+`/login/website?code=…`, and the CRM consumes the one-time code to issue an access JWT and refresh
+cookie. See [WEBSITE_INTEGRATION.md](WEBSITE_INTEGRATION.md) for the handoff contract.
+
+`POST /auth/login` and `/auth/register` are development/test-only. `/auth/login` returns 404 unless
+`ALLOW_PASSWORD_LOGIN=1`; production keeps it unset. Registration is closed in production. Do not
+build a production client against either endpoint.
 
 ```bash
-# Register creates a user and a workspace, and starts a session (201).
-curl -s -c cookies.txt -X POST http://localhost:4000/api/v1/auth/register \
-  -H 'content-type: application/json' \
-  -d '{"name":"Ada Lovelace","email":"ada@example.com","password":"Analytical1","workspaceName":"Analytical Engines"}'
+# The website mints the one-time code from its own bearer session.
+curl -s -X POST https://meridianstudios.org/api/auth/crm-handoff \
+  -H "authorization: Bearer $WEBSITE_TOKEN"
 
-# Login sets the refresh cookie (200).
-curl -s -c cookies.txt -X POST http://localhost:4000/api/v1/auth/login \
+# The CRM consumes it and sets the refresh cookie.
+curl -s -c cookies.txt -X POST http://localhost:4000/api/v1/auth/website/handoff \
   -H 'content-type: application/json' \
-  -d '{"email":"ada@example.com","password":"Analytical1"}'
-
-# Use the returned accessToken on protected routes.
-curl -s http://localhost:4000/api/v1/auth/me \
-  -H "authorization: Bearer $ACCESS_TOKEN"
+  -d '{"code":"<one-time-code>"}'
 
 # Rotate the refresh cookie and get a new access token (200).
 curl -s -b cookies.txt -c cookies.txt -X POST http://localhost:4000/api/v1/auth/refresh
@@ -34,83 +34,14 @@ curl -s -b cookies.txt -c cookies.txt -X POST http://localhost:4000/api/v1/auth/
 curl -s -b cookies.txt -X POST http://localhost:4000/api/v1/auth/logout
 ```
 
-The login response and the register/accepted-invite responses are a session:
-
-```json
-{
-  "accessToken": "<jwt>",
-  "expiresIn": 900,
-  "user": {
-    "id": "…",
-    "name": "Ada Lovelace",
-    "email": "ada@example.com",
-    "avatarUrl": null
-  },
-  "workspace": {
-    "id": "…",
-    "name": "Analytical Engines",
-    "slug": "analytical-engines",
-    "currency": "USD",
-    "createdAt": "…"
-  },
-  "role": "OWNER"
-}
-```
-
-`POST /auth/refresh` returns `{ "accessToken": "…", "expiresIn": 900 }` only. A 401 means the session
-is gone: clear local state and send the user to login.
-
-## Pagination, filtering, sorting
-
-List endpoints accept:
-
-| Query      | Default | Notes                                                       |
-| ---------- | ------- | ----------------------------------------------------------- |
-| `page`     | `1`     | 1-10000.                                                    |
-| `pageSize` | `25`    | 1-100.                                                      |
-| `q`        | none    | Case-insensitive substring search over documented fields.   |
-| `sort`     | varies  | Endpoint-specific; unknown values fall back to the default. |
-| `order`    | `desc`  | `asc` or `desc`.                                            |
-
-Responses are `{ "data": [...], "meta": { "page", "pageSize", "total", "totalPages" } }`. Endpoint-
-specific filters are listed below. Endpoints that are not paginated — threads, stats, drafts,
-customer timeline, dispatch, finance summary, intelligence, team reports, and an invoice's payment
-list — return their documented object or array directly.
-
-## Errors
-
-Every non-2xx JSON response uses one envelope:
-
-```json
-{
-  "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "The request contains invalid fields",
-    "details": { "fieldErrors": {}, "formErrors": [] }
-  }
-}
-```
-
-| Status | Codes                             |
-| ------ | --------------------------------- |
-| 400    | `BAD_REQUEST`, `VALIDATION_ERROR` |
-| 401    | `UNAUTHORIZED`                    |
-| 403    | `FORBIDDEN`                       |
-| 404    | `NOT_FOUND`                       |
-| 409    | `CONFLICT`                        |
-| 429    | `RATE_LIMITED`                    |
-| 500    | `INTERNAL`                        |
-
-`details` is optional and currently carries Zod field errors for validation failures.
-
 ## Endpoints
 
 ### Auth
 
 | Method | Path                            | Auth   | Purpose                                                                                                                       |
 | ------ | ------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/auth/register`                | no     | Create user + workspace, start session (201).                                                                                 |
-| POST   | `/auth/login`                   | no     | Start session (200). Rate limited to 10/minute per client.                                                                    |
+| POST   | `/auth/register`                | no     | Dev/test only; production registration is disabled.                                                                           |
+| POST   | `/auth/login`                   | no     | Dev/test only; 404 unless `ALLOW_PASSWORD_LOGIN=1`. Rate limited to 10/minute.                                                |
 | POST   | `/auth/refresh`                 | cookie | Rotate refresh token, return new access token.                                                                                |
 | POST   | `/auth/logout`                  | cookie | Revoke refresh token, clear cookie (204).                                                                                     |
 | GET    | `/auth/me`                      | yes    | Current user, workspace, role, and member count.                                                                              |
@@ -120,14 +51,15 @@ Every non-2xx JSON response uses one envelope:
 | POST   | `/auth/accept-invite`           | no     | Accept invite with token, name, password; start session (201). Password min 10 chars; email must not already have an account. |
 | POST   | `/auth/website/handoff/preview` | no     | Inspect a website handoff `code` without consuming it. Rate limited to 10/minute.                                             |
 | POST   | `/auth/website/handoff`         | no     | Consume a website handoff `code` and start a CRM session (200). Rate limited to 10/minute.                                    |
-| POST   | `/auth/mfa/verify`              | no     | Exchange a password-step MFA challenge plus a 6-digit code for a session. Rate limited to 10/minute.                          |
+| POST   | `/auth/mfa/verify`              | no     | Exchange a website-handoff MFA challenge plus a 6-digit code for a session. Rate limited to 10/minute.                        |
 | GET    | `/auth/mfa`                     | yes    | Whether MFA is enabled for the current user.                                                                                  |
 | POST   | `/auth/mfa/setup`               | yes    | Generate a pending TOTP secret and `otpauth://` URL. 409 if already enabled. Rate limited to 10/minute.                       |
 | POST   | `/auth/mfa/enable`              | yes    | Enable MFA after verifying the current 6-digit code. Rate limited to 10/minute.                                               |
 | POST   | `/auth/mfa/disable`             | yes    | Disable MFA after verifying the current 6-digit code. Rate limited to 10/minute.                                              |
 
-When MFA is enabled, `POST /auth/login` returns `{ mfaRequired: true, challengeToken, expiresIn: 300 }`
-instead of a session. The challenge token is not an access token and cannot call protected routes.
+When MFA is enabled, website handoff (and the dev-only `/auth/login`) returns
+`{ mfaRequired: true, challengeToken, expiresIn: 300 }` instead of a session. Complete it with
+`POST /auth/mfa/verify`. The challenge token is not an access token and cannot call protected routes.
 
 ### Workspace, members, invites, audit
 

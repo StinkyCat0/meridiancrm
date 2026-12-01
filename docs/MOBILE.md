@@ -32,17 +32,17 @@ Expo app
 
 ### Screen map
 
-| Web area             | Expo Router route                      | Notes                                                |
-| -------------------- | -------------------------------------- | ---------------------------------------------------- |
-| Login / register     | `app/(auth)/login.tsx`, `register.tsx` | Same auth endpoints; native secure token storage.    |
-| Invite acceptance    | `app/(auth)/invite/[token].tsx`        | Uses `GET /auth/invite/:token` then accept.          |
-| Dashboard / overview | `app/(tabs)/index.tsx`                 | `GET /dashboard`; pull-to-refresh.                   |
-| Contacts             | `app/(tabs)/contacts/index.tsx`        | List + `[id].tsx` detail; search via `q`.            |
-| Companies            | `app/(tabs)/companies/index.tsx`       | Linked from contacts and deals.                      |
-| Deals                | `app/(tabs)/deals/index.tsx`           | Stage columns or grouped list; `[id].tsx` detail.    |
-| Activities           | `app/(tabs)/activities/index.tsx`      | Segmented by type; due tasks first.                  |
-| Settings / team      | `app/(tabs)/settings/index.tsx`        | Profile, password, members, invites, audit (ADMIN+). |
-| Command palette      | `app/search.tsx` (modal)               | `GET /search?q=`; debounced.                         |
+| Web area             | Expo Router route                 | Notes                                                |
+| -------------------- | --------------------------------- | ---------------------------------------------------- |
+| Website handoff      | `app/(auth)/handoff.tsx`          | Open the website login; consume the one-time code.   |
+| Invite acceptance    | `app/(auth)/invite/[token].tsx`   | Uses `GET /auth/invite/:token` then accept.          |
+| Dashboard / overview | `app/(tabs)/index.tsx`            | `GET /dashboard`; pull-to-refresh.                   |
+| Contacts             | `app/(tabs)/contacts/index.tsx`   | List + `[id].tsx` detail; search via `q`.            |
+| Companies            | `app/(tabs)/companies/index.tsx`  | Linked from contacts and deals.                      |
+| Deals                | `app/(tabs)/deals/index.tsx`      | Stage columns or grouped list; `[id].tsx` detail.    |
+| Activities           | `app/(tabs)/activities/index.tsx` | Segmented by type; due tasks first.                  |
+| Settings / team      | `app/(tabs)/settings/index.tsx`   | Profile, password, members, invites, audit (ADMIN+). |
+| Command palette      | `app/search.tsx` (modal)          | `GET /search?q=`; debounced.                         |
 
 Tabs: overview, contacts, deals, activities, settings. Companies live inside contacts navigation to
 avoid a sixth tab.

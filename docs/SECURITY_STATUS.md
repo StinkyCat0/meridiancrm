@@ -7,7 +7,8 @@ Last verified: 2026-12-01. Scope: Meridian website, CRM, and the host bridge.
 - **Identity:** public users live in the website's managed MongoDB database
   (`meridian_studio`). Passwords are bcrypt hashes; website sessions are short-lived
   JWTs; CRM sessions use a 15-minute access token plus a rotating httpOnly refresh
-  cookie.
+  cookie. The CRM has no login form and `POST /auth/login` is disabled unless
+  `ALLOW_PASSWORD_LOGIN=1`; production leaves it unset.
 - **Staff handoff:** website login mints a 32-byte one-time code, stores only its
   SHA-256 hash with a 60-second TTL, and redirects to
   `crm.meridianstudios.org/login/website`. The CRM consumes the code server-to-server
@@ -47,10 +48,10 @@ Last verified: 2026-12-01. Scope: Meridian website, CRM, and the host bridge.
    update `apps/api/.env` via `scripts/set-mongo-uri.sh`, verify with
    `NODE_ENV=production npm run verify:mongo`, then rotate/deactivate `ssourin`.
    The current user cannot create users or change its own password (`Unauthorized`).
-2. **MFA enrollment.** The production owner enrolled TOTP on 2026-12-01 and both
-   direct CRM login and website handoff require the 6-digit code. The leaked
-   pre-enrollment owner password alone cannot create a CRM session. Recovery codes
-   are not implemented; a lost authenticator requires a server-side disable after
+2. **MFA enrollment.** The production owner enrolled TOTP on 2026-12-01 and the
+   website handoff requires the 6-digit code. The leaked pre-enrollment owner
+   password cannot create a CRM session because direct CRM login is disabled.
+   Recovery codes are not implemented; a lost authenticator requires a server-side disable after
    identity verification (clear `mfaEnabled`/`mfaSecret` on the user). Keep an
    offline copy of the enrollment secret until recovery codes exist.
 3. **Managed Mongo backups.** Confirm the provider snapshot schedule and retention;

@@ -257,7 +257,7 @@ The Studio handoff is the preferred browser flow because it avoids cross-site re
    website bearer token.
 2. The website creates a random 32-byte code, stores only its SHA-256 hash with a 60-second expiry,
    and returns `{ "url": "<CRM_URL>/login/website?code=<code>" }`.
-3. The CRM login page calls `POST /api/v1/auth/website/handoff/preview` with the code. The CRM server
+3. The CRM handoff page calls `POST /api/v1/auth/website/handoff/preview` with the code. The CRM server
    calls the website `/api/studio/sso/inspect` with the service token and shows the account email.
 4. On explicit confirmation, the browser calls `POST /api/v1/auth/website/handoff`. The CRM server
    calls `/api/studio/sso/consume`; the website atomically marks the code used. The CRM then resolves

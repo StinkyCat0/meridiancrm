@@ -73,8 +73,11 @@ history or process arguments. Rotate it after the first login.
 cd /home/ssourin/Projects/meridianCRM
 DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
   npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
-npm run build
-rsync -a --delete --chmod=D755,F644 apps/web/dist/ /usr/share/nginx/crm.meridianstudios.org/
+VITE_WEBSITE_URL=https://meridianstudios.org npm run build
+# Keep every previously hashed asset: a client with cached HTML must still
+# find its chunk. Only the HTML entry is replaced.
+rsync -a --delete --exclude 'assets/' --chmod=D755,F644 apps/web/dist/ /usr/share/nginx/crm.meridianstudios.org/
+rsync -a --chmod=D755,F644 apps/web/dist/assets/ /usr/share/nginx/crm.meridianstudios.org/assets/
 pm2 start deploy/pm2/crm.config.cjs --only meridian-crm --env production
 pm2 save
 curl -fsS http://127.0.0.1:4000/api/v1/health
@@ -206,7 +209,7 @@ The one-off container uses the service's `/data` volume, so it writes to the liv
 runtime image includes `tsx`, `apps/api/src`, `prisma/seed.ts`, and the workspace dependencies, and
 its working directory is `/app/apps/api`, so the imports resolve without extra mounts.
 
-Demo login: `demo@meridian.studio` / `Meridian2026!`.
+Demo login: use the website login with `demo@meridian.studio` / `Meridian2026!`; the CRM has no password form.
 
 The Compose deployment serves the app at http://localhost:4000. `COOKIE_SECURE=0` is correct for
 that plain-HTTP localhost deployment; set it to `1` when TLS terminates in front of the container.
@@ -333,7 +336,7 @@ and times out after five minutes. `curl --fail-with-body` retries transient fail
 ### Token scope and lifetime
 
 `run-due` requires ADMIN and is scoped to the authenticated workspace. The token is the same
-15-minute access JWT issued by `POST /auth/login`; the API has no long-lived service credential yet.
+15-minute access JWT issued by the website handoff; the API has no long-lived service credential yet.
 A static repository secret therefore expires unless the operator does one of the following:
 
 - keep the schedule off and use manual dispatch with a freshly minted token, or

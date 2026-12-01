@@ -124,7 +124,7 @@ tenant or role.
 
 ### Response
 
-`200 OK` with the same session shape as `POST /api/v1/auth/login`:
+`200 OK` with the same session shape as the website handoff:
 
 ```json
 {

@@ -101,11 +101,18 @@ npm run dev
 - Interactive API docs: http://localhost:4000/docs
 - Health: http://localhost:4000/api/v1/health
 
+The web app has no password form. Start at the Meridian website login; staff with CRM access are
+handed to the CRM automatically.
+
 `npm run db:setup` generates the Prisma client, applies migrations, and seeds the `meridian-studio`
 demo workspace. The seed deletes and recreates that workspace, so avoid running it against a
 database you cannot restore.
 
-Demo accounts, all with password `Meridian2026!`:
+The CRM has no password form. Staff sign in at the Meridian website login; an account with CRM
+access is handed to the CRM automatically. For the local demo, run the website repository with its
+demo seed and point `VITE_WEBSITE_URL` at that website origin.
+
+Demo CRM memberships created by this seed (all use the website password `Meridian2026!`):
 
 ```text
 demo@meridian.studio    OWNER
@@ -119,7 +126,7 @@ automation rules.
 New to the app? Follow the [end-to-end walkthrough](docs/TUTORIAL.md), which uses this demo workspace
 to move from a customer and quote through dispatch, invoicing, payment, and reporting.
 
-A `500 Internal Server Error` on sign-in means the request never reached a healthy API: the dev
+A `500 Internal Server Error` on website sign-in means the request never reached a healthy website API: the dev
 server proxies `/api` to port 4000, so check that `npm run dev:api` (or `npm run dev`) is running
 and that `npm run db:setup` completed without errors. `npm run dev` and `npm run dev:api` generate
 the Prisma client on startup, so a first run does not need a separate `db:generate`.

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useAuth } from "../../lib/auth";
+import { goToWebsiteLogin } from "../../lib/website";
 import { cn } from "../../lib/utils";
 import { Avatar } from "../ui/Avatar";
 import { Separator } from "../ui/Separator";
@@ -56,7 +57,7 @@ export function UserMenu({ compact = false, placement = "up" }: UserMenuProps) {
     } finally {
       setSigningOut(false);
       setOpen(false);
-      navigate("/login", { replace: true });
+      goToWebsiteLogin();
     }
   }
 

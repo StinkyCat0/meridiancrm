@@ -86,8 +86,6 @@ export interface MfaSetup {
   otpauthUrl: string;
 }
 
-export type AuthLoginResult = AuthSession | MfaChallenge;
-
 export interface MeResponse {
   user: PublicUser;
   workspace: WorkspaceSummary;

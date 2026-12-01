@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MfaSetup } from "@meridian/contracts";
 import { LogOut, ShieldCheck } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { api, ApiError } from "@meridian/api-client";
 import { Avatar } from "../../components/ui/Avatar";
@@ -18,6 +17,7 @@ import {
 import { Field } from "../../components/ui/Field";
 import { Input } from "../../components/ui/Input";
 import { useAuth } from "../../lib/auth";
+import { goToWebsiteLogin } from "../../lib/website";
 import { queryKeys } from "../../lib/query";
 
 /** Matches the six-digit codes authenticator apps generate. */
@@ -29,7 +29,6 @@ function messageFor(error: unknown, fallback: string): string {
 
 export function ProfileSection() {
   const { user, refreshMe, logout } = useAuth();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [name, setName] = useState(user?.name ?? "");
   const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl ?? "");
@@ -224,7 +223,7 @@ export function ProfileSection() {
     setSigningOut(true);
     try {
       await logout();
-      navigate("/login", { replace: true });
+      goToWebsiteLogin();
     } catch {
       toast.error("Sign out failed. Check your connection and try again.");
     } finally {

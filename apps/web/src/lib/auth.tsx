@@ -3,8 +3,6 @@ import {
   onSessionExpired,
   setAccessToken,
   type AcceptInviteInput,
-  type LoginInput,
-  type RegisterInput,
 } from "@meridian/api-client";
 import {
   atLeast,
@@ -44,14 +42,8 @@ const initialState: AuthState = {
 
 export interface AuthContextValue extends AuthState {
   loading: boolean;
-  /**
-   * Signs in with email and password. Accounts with TOTP MFA receive a
-   * challenge instead of a session and must then call `verifyMfa`.
-   */
-  login: (input: LoginInput) => Promise<Session | MfaChallenge>;
-  /** Completes the second step of a TOTP MFA sign-in. */
+  /** Completes the second step of a TOTP sign-in. */
   verifyMfa: (input: MfaVerifyInput) => Promise<Session>;
-  register: (input: RegisterInput) => Promise<Session>;
   acceptInvite: (input: AcceptInviteInput) => Promise<Session>;
   /** Completes a one-time website → CRM login handoff with its code. */
   acceptWebsiteHandoff: (code: string) => Promise<Session | MfaChallenge>;
@@ -128,7 +120,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applyMe]);
 
   // A dead refresh cookie means every cached query is now unauthorized: drop
-  // the session and the cache; ProtectedRoute then redirects to /login.
+  // the session and the cache; ProtectedRoute then sends the browser to the
+  // website login page.
   useEffect(
     () =>
       onSessionExpired(() => {
@@ -139,25 +132,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const login = useCallback(
-    async (input: LoginInput): Promise<Session | MfaChallenge> => {
-      const result = await api.auth.login(input);
-      // A challenge is not a session: leave the provider state untouched
-      // until the caller completes `verifyMfa`.
-      if ("mfaRequired" in result) return result;
-      return establish(result);
-    },
-    [establish],
-  );
-
   const verifyMfa = useCallback(
     async (input: MfaVerifyInput): Promise<Session> =>
       establish(await api.auth.verifyMfa(input)),
-    [establish],
-  );
-
-  const register = useCallback(
-    async (input: RegisterInput) => establish(await api.auth.register(input)),
     [establish],
   );
 
@@ -189,9 +166,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       ...state,
       loading,
-      login,
       verifyMfa,
-      register,
       acceptInvite,
       acceptWebsiteHandoff,
       logout,
@@ -200,9 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [
       state,
       loading,
-      login,
       verifyMfa,
-      register,
       acceptInvite,
       acceptWebsiteHandoff,
       logout,

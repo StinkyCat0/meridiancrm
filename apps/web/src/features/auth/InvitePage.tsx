@@ -3,13 +3,14 @@ import { api, ApiError } from "@meridian/api-client";
 import { registerSchema } from "@meridian/contracts";
 import { AlertCircle } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Field } from "../../components/ui/Field";
 import { Input } from "../../components/ui/Input";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { useAuth } from "../../lib/auth";
+import { WEBSITE_LOGIN_URL } from "../../lib/website";
 import { queryKeys } from "../../lib/query";
 import { AuthLayout } from "./AuthLayout";
 import { PasswordInput } from "./PasswordInput";
@@ -237,12 +238,12 @@ export default function InvitePage() {
 
       <p className="mt-8 text-center text-sm text-muted">
         Already a member?{" "}
-        <Link
-          to="/login"
+        <a
+          href={WEBSITE_LOGIN_URL}
           className="font-medium text-fg underline decoration-border underline-offset-4 transition-colors hover:text-accent hover:decoration-accent/40"
         >
-          Sign in
-        </Link>
+          Sign in on the website
+        </a>
       </p>
     </AuthLayout>
   );
@@ -269,12 +270,12 @@ function InviteUnavailable({
       <p className="mt-2 text-sm leading-relaxed text-muted">{description}</p>
       {action ? <div className="mt-5">{action}</div> : null}
       <p className="mt-8 text-sm text-muted">
-        <Link
-          to="/login"
+        <a
+          href={WEBSITE_LOGIN_URL}
           className="font-medium text-fg underline decoration-border underline-offset-4 transition-colors hover:text-accent hover:decoration-accent/40"
         >
-          Back to sign in
-        </Link>
+          Back to website sign in
+        </a>
       </p>
     </div>
   );

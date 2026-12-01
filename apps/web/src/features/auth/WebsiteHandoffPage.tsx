@@ -3,7 +3,7 @@ import type { MfaChallenge, WebsiteHandoffPreview } from "@meridian/contracts";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Globe2, Link2Off } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Avatar } from "../../components/ui/Avatar";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -11,21 +11,11 @@ import { Card } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { useAuth } from "../../lib/auth";
+import { WEBSITE_LOGIN_URL, goToWebsiteLogin } from "../../lib/website";
 import { queryKeys } from "../../lib/query";
 import { formatDateTime } from "../../lib/utils";
 import { apiErrorMessage } from "../companies/lib";
 import { AuthLayout } from "./AuthLayout";
-
-const WEBSITE_ORIGIN = (
-  (import.meta.env.VITE_WEBSITE_URL as string | undefined) ??
-  (import.meta.env.VITE_WEBSITE_PUBLIC_URL as string | undefined) ??
-  ""
-).replace(/\/+$/, "");
-const WEBSITE_LOGIN_URL = `${WEBSITE_ORIGIN || "https://meridianstudios.org"}/login`;
-
-function openWebsiteLogin() {
-  window.location.assign(WEBSITE_LOGIN_URL);
-}
 
 function previewErrorCopy(error: unknown): {
   title: string;
@@ -207,7 +197,7 @@ export default function WebsiteHandoffPage() {
                 variant="ghost"
                 fullWidth
                 disabled={verifyMutation.isPending}
-                onClick={openWebsiteLogin}
+                onClick={goToWebsiteLogin}
               >
                 Start over from the website
               </Button>
@@ -233,16 +223,9 @@ export default function WebsiteHandoffPage() {
               </div>
             </div>
             <div className="mt-5 flex flex-col gap-2">
-              <Button variant="primary" fullWidth onClick={openWebsiteLogin}>
+              <Button variant="primary" fullWidth onClick={goToWebsiteLogin}>
                 <Globe2 className="size-4" aria-hidden="true" />
                 Go to website login
-              </Button>
-              <Button
-                variant="ghost"
-                fullWidth
-                onClick={() => navigate("/login")}
-              >
-                Sign in with CRM credentials
               </Button>
             </div>
           </Card>
@@ -285,16 +268,9 @@ export default function WebsiteHandoffPage() {
               </div>
             </div>
             <div className="mt-5 flex flex-col gap-2">
-              <Button variant="primary" fullWidth onClick={openWebsiteLogin}>
+              <Button variant="primary" fullWidth onClick={goToWebsiteLogin}>
                 <Globe2 className="size-4" aria-hidden="true" />
                 Go to website login
-              </Button>
-              <Button
-                variant="ghost"
-                fullWidth
-                onClick={() => navigate("/login")}
-              >
-                Sign in with CRM credentials
               </Button>
             </div>
           </Card>
@@ -357,7 +333,7 @@ export default function WebsiteHandoffPage() {
                 <button
                   type="button"
                   className="mt-3 text-xs font-medium text-accent underline-offset-4 hover:underline"
-                  onClick={openWebsiteLogin}
+                  onClick={goToWebsiteLogin}
                 >
                   Return to website login
                 </button>
@@ -380,9 +356,9 @@ export default function WebsiteHandoffPage() {
                 variant="ghost"
                 fullWidth
                 disabled={handoffMutation.isPending}
-                onClick={() => navigate("/login")}
+                onClick={goToWebsiteLogin}
               >
-                Cancel
+                Back to website login
               </Button>
             </div>
 
@@ -393,8 +369,8 @@ export default function WebsiteHandoffPage() {
                 className="font-medium text-accent underline-offset-4 hover:underline"
               >
                 Sign in to the website
-              </a>{" "}
-              or use <Link to="/login">CRM sign in</Link>.
+              </a>
+              .
             </p>
           </>
         )}

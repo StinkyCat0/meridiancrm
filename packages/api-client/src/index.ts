@@ -4,7 +4,6 @@ import {
   type AgingSummary,
   type AssistantBrief,
   type AuditEntry,
-  type AuthLoginResult,
   type AuthSession,
   type MfaChallenge,
   type MfaSetup,
@@ -255,9 +254,7 @@ function buildQuery(query?: QueryInput): string {
  * including `/auth/me` and `/auth/password` — is protected and may refresh.
  */
 const NO_REFRESH_PATHS: Record<string, true> = {
-  "/auth/login": true,
   "/auth/mfa/verify": true,
-  "/auth/register": true,
   "/auth/refresh": true,
   "/auth/logout": true,
   "/auth/accept-invite": true,
@@ -350,18 +347,6 @@ async function executeBlob(
 /* -------------------------------------------------------------------------- */
 /* Inputs                                                                      */
 /* -------------------------------------------------------------------------- */
-
-export interface RegisterInput {
-  name: string;
-  email: string;
-  password: string;
-  workspaceName: string;
-}
-
-export interface LoginInput {
-  email: string;
-  password: string;
-}
 
 export interface UpdateProfileInput {
   name?: string;
@@ -857,20 +842,6 @@ function storeSession(session: AuthSession): AuthSession {
 }
 
 const auth = {
-  register: async (input: RegisterInput): Promise<AuthSession> =>
-    storeSession(
-      await execute<AuthSession>("/auth/register", {
-        method: "POST",
-        body: input,
-      }),
-    ),
-  login: async (input: LoginInput): Promise<AuthLoginResult> => {
-    const result = await execute<AuthLoginResult>("/auth/login", {
-      method: "POST",
-      body: input,
-    });
-    return "accessToken" in result ? storeSession(result) : result;
-  },
   verifyMfa: async (input: MfaVerifyInput): Promise<AuthSession> =>
     storeSession(
       await execute<AuthSession>("/auth/mfa/verify", {
@@ -1533,7 +1504,6 @@ export type {
   AgingSummary,
   AssistantBrief,
   AuditEntry,
-  AuthLoginResult,
   AuthSession,
   MfaChallenge,
   MfaSetup,

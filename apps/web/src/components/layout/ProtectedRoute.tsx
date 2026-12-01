@@ -1,11 +1,10 @@
 import type { ReactNode } from "react";
-import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import { Skeleton } from "../ui/Skeleton";
+import WebsiteRedirect from "../../features/auth/WebsiteRedirect";
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
-  const location = useLocation();
 
   if (loading) {
     return (
@@ -24,15 +23,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!user) {
-    return (
-      <Navigate
-        to="/login"
-        replace
-        state={{ from: `${location.pathname}${location.search}` }}
-      />
-    );
-  }
+  if (!user) return <WebsiteRedirect />;
 
   return <>{children}</>;
 }

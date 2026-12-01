@@ -6,9 +6,8 @@ import { AppShell } from "./components/layout/AppShell";
 import { ProtectedRoute } from "./components/layout/ProtectedRoute";
 import { Skeleton } from "./components/ui/Skeleton";
 import InvitePage from "./features/auth/InvitePage";
-import LoginPage from "./features/auth/LoginPage";
-import RegisterPage from "./features/auth/RegisterPage";
 import WebsiteHandoffPage from "./features/auth/WebsiteHandoffPage";
+import WebsiteRedirect from "./features/auth/WebsiteRedirect";
 import StudioAccessNotice from "./features/studio/StudioAccessNotice";
 import { AuthProvider, RequireRole } from "./lib/auth";
 import { queryClient } from "./lib/query";
@@ -68,9 +67,12 @@ export default function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<Navigate to="/app" replace />} />
-            <Route path="/login" element={<LoginPage />} />
+            <Route path="/login" element={<WebsiteRedirect />} />
             <Route path="/login/website" element={<WebsiteHandoffPage />} />
-            <Route path="/register" element={<RegisterPage />} />
+            <Route
+              path="/register"
+              element={<WebsiteRedirect destination="register" />}
+            />
             <Route path="/invite/:token" element={<InvitePage />} />
 
             <Route

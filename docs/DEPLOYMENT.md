@@ -1,7 +1,8 @@
 # Deployment
 
-Current supported scope is **local development and a single machine**. Nothing in this repository is
-deployed by the project; the Docker and Compose files describe how to run it yourself. Multi-instance
+Current supported scope is **local development and a single machine**. The `deploy/` directory holds
+PM2 and nginx configuration for the same-host production setup described below; nothing is deployed
+automatically, and the Docker and Compose files describe an alternative self-hosted run. Multi-instance
 and managed-database deployments are not supported yet (see the SQLite caveat).
 
 ## Local development
@@ -15,6 +16,83 @@ npm run dev
 
 Web on http://localhost:5173, API on http://localhost:4000, docs on http://localhost:4000/docs.
 Prisma client generation, migrations, and the demo seed run through `npm run db:setup`.
+
+## Production: same host with PM2 and nginx
+
+The `crm.meridianstudios.org` deployment runs the compiled API under PM2 and serves the built SPA
+from nginx. Both listen only on loopback (`127.0.0.1`); a TLS terminator such as a Cloudflare Tunnel
+is the only public entry point. Never bind the API or the nginx server block to a public interface.
+
+Directories and the split between committed config and secrets:
+
+```bash
+install -d -m 700 /home/ssourin/meridian-crm-data /home/ssourin/meridian-crm-logs
+install -d -m 755 /usr/share/nginx/crm.meridianstudios.org
+# Then create /home/ssourin/meridian-crm-data/crm.env with mode 600 containing only
+# JWT_SECRET, WEBSITE_STUDIO_TOKEN, WEBSITE_INTAKE_SECRET, WEBSITE_INTAKE_WORKSPACE_SLUG,
+# and WEBSITE_JWT_SECRET (leave empty to disable the legacy JWT exchange).
+chmod 600 /home/ssourin/meridian-crm-data/crm.env
+```
+
+Non-secret runtime values live in `deploy/pm2/crm.config.cjs` under `env_production`. The API loads
+the secret file through `DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env`; that variable,
+not an inline secret, is how the two files join. Never put secrets in the PM2 config or the
+repository. `ALLOW_PUBLIC_REGISTRATION=0` closes self-service signup, so the first owner must be
+bootstrapped explicitly.
+
+### Bootstrap the owner
+
+Run migrations against the production database, then create the owner. The script is idempotent:
+it upserts the user by lowercase email, the workspace by slug, the `OWNER` membership, and creates
+the `Growth` pipeline with its six stages only when the workspace has no pipeline yet. It prints
+only the email and workspace slug, never the password.
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
+  npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+
+OWNER_EMAIL='owner@example.com' OWNER_NAME='Workspace Owner' \
+  OWNER_PASSWORD='<temporary-password-at-least-10-chars>' \
+  WORKSPACE_NAME='Meridian Studio' WORKSPACE_SLUG='meridian-studio' \
+  DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
+  DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env \
+  npx tsx apps/api/scripts/create-owner.ts
+```
+
+Do not leave the password in shell history; read it into the environment with `read -s` or a
+restricted env file, and rotate it after the first login.
+
+### Start under PM2
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
+  npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+npm run build
+rsync -a --delete apps/web/dist/ /usr/share/nginx/crm.meridianstudios.org/
+pm2 start deploy/pm2/crm.config.cjs --only meridian-crm --env production
+pm2 save
+curl -fsS http://127.0.0.1:4000/api/v1/health
+```
+
+PM2 creates `/home/ssourin/meridian-crm-logs` mode 700 and writes `meridian-crm.out.log` and
+`meridian-crm.error.log` there. The process binds `HOST=127.0.0.1`, so the health check above is the
+only direct route to the API.
+
+### Install the nginx site
+
+```bash
+sudo install -m 644 deploy/nginx/crm.meridianstudios.org.conf \
+  /etc/nginx/conf.d/crm.meridianstudios.org.conf
+sudo nginx -t && sudo systemctl reload nginx
+curl -fsS https://crm.meridianstudios.org/api/v1/health
+```
+
+The server block listens on `127.0.0.1:80` and `[::1]:80`, serves the SPA with history fallback,
+proxies only `/api/` to the loopback API, and returns 404 for `/docs` and `/docs/` so the API
+reference is not public. `TRUST_PROXY=127.0.0.1` tells the API to accept `X-Forwarded-*` from the
+local proxy only; never set `TRUST_PROXY=true` on a directly exposed server.
 
 ## Production: single machine with Compose
 

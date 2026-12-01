@@ -1,13 +1,14 @@
 import { ApiError, api } from "@meridian/api-client";
-import type { WebsiteHandoffPreview } from "@meridian/contracts";
+import type { MfaChallenge, WebsiteHandoffPreview } from "@meridian/contracts";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Globe2, Link2Off } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Avatar } from "../../components/ui/Avatar";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
+import { Input } from "../../components/ui/Input";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { useAuth } from "../../lib/auth";
 import { queryKeys } from "../../lib/query";
@@ -87,7 +88,10 @@ export default function WebsiteHandoffPage() {
   const [searchParams] = useSearchParams();
   const code = searchParams.get("code")?.trim() ?? "";
   const navigate = useNavigate();
-  const { acceptWebsiteHandoff } = useAuth();
+  const { acceptWebsiteHandoff, verifyMfa } = useAuth();
+  const [challenge, setChallenge] = useState<MfaChallenge | null>(null);
+  const [totp, setTotp] = useState("");
+  const [mfaError, setMfaError] = useState("");
 
   const previewQuery = useQuery({
     queryKey: queryKeys.auth.websiteHandoff(code),
@@ -99,9 +103,25 @@ export default function WebsiteHandoffPage() {
 
   const handoffMutation = useMutation({
     mutationFn: (handoffCode: string) => acceptWebsiteHandoff(handoffCode),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      if ("mfaRequired" in result) {
+        setChallenge(result);
+        setTotp("");
+        setMfaError("");
+        return;
+      }
       navigate("/app/studio", { replace: true });
     },
+  });
+
+  const verifyMutation = useMutation({
+    mutationFn: () =>
+      verifyMfa({
+        challengeToken: challenge?.challengeToken ?? "",
+        code: totp,
+      }),
+    onSuccess: () => navigate("/app/studio", { replace: true }),
+    onError: (error) => setMfaError(apiErrorMessage(error)),
   });
 
   const preview: WebsiteHandoffPreview | undefined = previewQuery.data;
@@ -135,7 +155,65 @@ export default function WebsiteHandoffPage() {
           </p>
         </div>
 
-        {!code ? (
+        {challenge ? (
+          <Card className="p-5">
+            <p className="label-micro">Two-factor authentication</p>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              Enter the 6-digit code for {preview?.email ?? "your CRM account"}.
+              The one-time website link has already been used.
+            </p>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setMfaError("");
+                if (!/^\d{6}$/.test(totp)) {
+                  setMfaError(
+                    "Enter a 6-digit code from your authenticator app.",
+                  );
+                  return;
+                }
+                verifyMutation.mutate();
+              }}
+            >
+              <Input
+                value={totp}
+                onChange={(event) =>
+                  setTotp(event.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="000000"
+                aria-label="Six-digit authentication code"
+                maxLength={6}
+                invalid={Boolean(mfaError)}
+                required
+              />
+              {mfaError ? (
+                <p role="alert" className="text-sm text-danger">
+                  {mfaError}
+                </p>
+              ) : null}
+              <Button
+                type="submit"
+                variant="primary"
+                fullWidth
+                loading={verifyMutation.isPending}
+              >
+                Verify and open Studio
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </Button>
+              <Button
+                variant="ghost"
+                fullWidth
+                disabled={verifyMutation.isPending}
+                onClick={openWebsiteLogin}
+              >
+                Start over from the website
+              </Button>
+            </form>
+          </Card>
+        ) : !code ? (
           <Card className="p-5">
             <div className="flex items-start gap-3">
               <span

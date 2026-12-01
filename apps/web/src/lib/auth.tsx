@@ -54,7 +54,7 @@ export interface AuthContextValue extends AuthState {
   register: (input: RegisterInput) => Promise<Session>;
   acceptInvite: (input: AcceptInviteInput) => Promise<Session>;
   /** Completes a one-time website → CRM login handoff with its code. */
-  acceptWebsiteHandoff: (code: string) => Promise<Session>;
+  acceptWebsiteHandoff: (code: string) => Promise<Session | MfaChallenge>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<MeResponse>;
 }
@@ -168,7 +168,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const acceptWebsiteHandoff = useCallback(
-    async (code: string) => establish(await api.auth.websiteHandoff(code)),
+    async (code: string): Promise<Session | MfaChallenge> => {
+      const result = await api.auth.websiteHandoff(code);
+      return "accessToken" in result ? establish(result) : result;
+    },
     [establish],
   );
 

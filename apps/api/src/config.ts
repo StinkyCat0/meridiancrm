@@ -1,5 +1,7 @@
-import "dotenv/config";
+import dotenv from "dotenv";
 import { randomBytes } from "node:crypto";
+
+dotenv.config({ path: process.env.DOTENV_CONFIG_PATH || ".env" });
 
 const int = (value: string | undefined, fallback: number): number => {
   const parsed = Number.parseInt(value ?? "", 10);
@@ -79,7 +81,7 @@ export const config = {
   env: process.env.NODE_ENV ?? "development",
   isProduction,
   port: int(process.env.PORT, 4000),
-  host: process.env.HOST ?? "0.0.0.0",
+  host: process.env.HOST ?? (isProduction ? "0.0.0.0" : "127.0.0.1"),
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   databaseUrl: process.env.DATABASE_URL ?? "file:./dev.db",
   jwtSecret: resolveJwtSecret(),
@@ -101,6 +103,11 @@ export const config = {
   webDistPath: process.env.WEB_DIST_PATH ?? "../web/dist",
   refreshCookieName: "meridian_refresh",
   seedDemo: process.env.SEED_DEMO !== "0",
+  /** Defaults to disabled in production; set ALLOW_PUBLIC_REGISTRATION=1 to open signup. */
+  allowPublicRegistration:
+    process.env.ALLOW_PUBLIC_REGISTRATION !== undefined
+      ? process.env.ALLOW_PUBLIC_REGISTRATION === "1"
+      : !isProduction,
   webAppUrl: process.env.WEB_APP_URL ?? "http://localhost:5173",
   websiteIntakeSecret: resolveIntakeSecret(),
   websiteIntakeWorkspaceSlug:

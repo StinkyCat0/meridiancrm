@@ -70,7 +70,7 @@ type WorkspaceRecord = {
   createdAt: Date;
 };
 
-const STAGE_SEEDS = [
+export const STAGE_SEEDS = [
   {
     name: "Discovery",
     order: 0,
@@ -242,6 +242,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (request, reply) => {
+      if (!config.allowPublicRegistration) {
+        throw forbidden("Public registration is disabled");
+      }
       const body = parseOrThrow(registerSchema, request.body);
       const email = body.email.trim().toLowerCase();
 

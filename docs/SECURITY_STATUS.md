@@ -31,7 +31,9 @@ Last verified: 2026-12-01. Scope: Meridian website, CRM, and the host bridge.
 - **MFA:** opt-in TOTP is implemented for CRM accounts. Secrets are encrypted at
   rest with AES-256-GCM using `MFA_ENCRYPTION_KEY`; sign-in returns a 5-minute
   challenge token that is not an access token until a valid 6-digit code is
-  verified. Existing users remain password-only until they enroll.
+  verified. Website handoff and the legacy JWT exchange enforce the same
+  challenge, so a handoff cannot bypass MFA. Existing users remain password-only
+  until they enroll.
 - **Dependencies:** website production audit is clean after the `engine.io` and
   `ws` updates. GitHub Dependabot counts may lag npm audit and include dev-only
   advisories; review them periodically.
@@ -44,11 +46,12 @@ Last verified: 2026-12-01. Scope: Meridian website, CRM, and the host bridge.
    update `apps/api/.env` via `scripts/set-mongo-uri.sh`, verify with
    `NODE_ENV=production npm run verify:mongo`, then rotate/deactivate `ssourin`.
    The current user cannot create users or change its own password (`Unauthorized`).
-2. **MFA enrollment.** TOTP is implemented and tested, but the production owner has
-   not enrolled yet. Enroll from Settings → Two-factor authentication, store the
-   secret in an authenticator, and keep an offline copy. Recovery codes are not
-   implemented; a lost authenticator requires a server-side disable (clear
-   `mfaEnabled`/`mfaSecret` on the user after identity verification).
+2. **MFA enrollment.** The production owner enrolled TOTP on 2026-12-01 and both
+   direct CRM login and website handoff require the 6-digit code. The leaked
+   pre-enrollment owner password alone cannot create a CRM session. Recovery codes
+   are not implemented; a lost authenticator requires a server-side disable after
+   identity verification (clear `mfaEnabled`/`mfaSecret` on the user). Keep an
+   offline copy of the enrollment secret until recovery codes exist.
 3. **Managed Mongo backups.** Confirm the provider snapshot schedule and retention;
    the repository does not automate Atlas backups.
 4. **Website CSP.** The live site uses a report-only policy because of Stripe,

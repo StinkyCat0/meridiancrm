@@ -91,6 +91,8 @@ export const config = {
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   databaseUrl: process.env.DATABASE_URL ?? "file:./dev.db",
   jwtSecret: resolveJwtSecret(),
+  /** Key material for encrypting TOTP secrets; falls back to jwtSecret. */
+  mfaEncryptionKey: (process.env.MFA_ENCRYPTION_KEY ?? "").trim(),
   /** Shared secret with the Meridian website; empty disables website SSO. */
   websiteJwtSecret: (process.env.WEBSITE_JWT_SECRET ?? "").trim(),
   jwtIssuer: "meridian-crm",

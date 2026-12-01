@@ -16,6 +16,9 @@ model User {
   name         String
   passwordHash String
   avatarUrl    String?
+  mfaEnabled   Boolean  @default(false)
+  mfaSecret    String?
+  mfaEnabledAt DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

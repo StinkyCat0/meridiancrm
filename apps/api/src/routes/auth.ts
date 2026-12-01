@@ -529,6 +529,20 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         where: { id: user.id },
         data: { mfaEnabled: true, mfaEnabledAt: new Date() },
       });
+      // A session created before enrollment must not keep bypassing MFA. Revoke
+      // every refresh token, then issue one for the device that just proved the
+      // TOTP code so it does not get logged out at the next access-token expiry.
+      await prisma.refreshToken.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      const tokens = await createSession(
+        user,
+        auth.workspaceId,
+        auth.role,
+        userAgentOf(request),
+      );
+      setRefreshCookie(reply, tokens.refreshToken);
 
       await audit({
         workspaceId: auth.workspaceId,
@@ -536,6 +550,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         action: "auth.mfa_enabled",
         entityType: "user",
         entityId: user.id,
+        metadata: { otherSessionsRevoked: true },
       });
 
       return reply.status(200).send({ enabled: true });

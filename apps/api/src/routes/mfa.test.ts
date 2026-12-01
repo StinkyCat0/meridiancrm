@@ -144,6 +144,50 @@ describe("MFA enrollment", () => {
     });
     expect(enabledAgain.statusCode).toBe(409);
   });
+
+  it("revokes refresh tokens created before enrollment", async () => {
+    const account = await registerAccount(app, { password: PASSWORD });
+    const otherSession = await login(account.email);
+    expect(otherSession.statusCode).toBe(200);
+    const otherCookie = refreshCookie(otherSession);
+    expect(otherCookie).toBeTruthy();
+
+    const setup = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/mfa/setup",
+      headers: authHeaders(account),
+    });
+    expect(setup.statusCode).toBe(200);
+    const { secret } = setup.json() as { secret: string };
+
+    const enable = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/mfa/enable",
+      headers: authHeaders(account),
+      payload: { code: generateTotp(secret) },
+    });
+    expect(enable.statusCode).toBe(200);
+    const freshCookie = refreshCookie(enable);
+    expect(freshCookie).toBeTruthy();
+    expect(freshCookie).not.toBe(otherCookie);
+
+    const newRefresh = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/refresh",
+      cookies: { meridian_refresh: freshCookie as string },
+    });
+    expect(newRefresh.statusCode).toBe(200);
+
+    // Reuse of a token revoked at enrollment is rejected. The refresh route
+    // treats reuse as a breach and revokes the whole family, including the
+    // token just rotated above.
+    const oldRefresh = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/refresh",
+      cookies: { meridian_refresh: otherCookie as string },
+    });
+    expect(oldRefresh.statusCode).toBe(401);
+  });
 });
 
 describe("MFA login", () => {

@@ -20,6 +20,24 @@ export const loginSchema = z.object({
   password: z.string().min(1).max(200),
 });
 
+export const mfaChallengeSchema = z.object({
+  mfaRequired: z.literal(true),
+  challengeToken: z.string().min(20).max(4000),
+  expiresIn: z.number(),
+});
+export type MfaChallenge = z.infer<typeof mfaChallengeSchema>;
+
+export const mfaVerifySchema = z.object({
+  challengeToken: z.string().min(20).max(4000),
+  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+export type MfaVerifyInput = z.infer<typeof mfaVerifySchema>;
+
+export const mfaCodeSchema = z.object({
+  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+export type MfaCodeInput = z.infer<typeof mfaCodeSchema>;
+
 export const websiteExchangeSchema = z.object({
   token: z.string().min(20).max(4000),
 });
@@ -58,6 +76,17 @@ export interface AuthSession {
   workspace: WorkspaceSummary;
   role: (typeof ROLES)[number];
 }
+
+export interface MfaStatus {
+  enabled: boolean;
+}
+
+export interface MfaSetup {
+  secret: string;
+  otpauthUrl: string;
+}
+
+export type AuthLoginResult = AuthSession | MfaChallenge;
 
 export interface MeResponse {
   user: PublicUser;

@@ -4,7 +4,12 @@ import {
   type AgingSummary,
   type AssistantBrief,
   type AuditEntry,
+  type AuthLoginResult,
   type AuthSession,
+  type MfaChallenge,
+  type MfaSetup,
+  type MfaStatus,
+  type MfaVerifyInput,
   type AutomationAction,
   type AutomationConditions,
   type AutomationRun,
@@ -251,6 +256,7 @@ function buildQuery(query?: QueryInput): string {
  */
 const NO_REFRESH_PATHS: Record<string, true> = {
   "/auth/login": true,
+  "/auth/mfa/verify": true,
   "/auth/register": true,
   "/auth/refresh": true,
   "/auth/logout": true,
@@ -858,13 +864,35 @@ const auth = {
         body: input,
       }),
     ),
-  login: async (input: LoginInput): Promise<AuthSession> =>
+  login: async (input: LoginInput): Promise<AuthLoginResult> => {
+    const result = await execute<AuthLoginResult>("/auth/login", {
+      method: "POST",
+      body: input,
+    });
+    return "accessToken" in result ? storeSession(result) : result;
+  },
+  verifyMfa: async (input: MfaVerifyInput): Promise<AuthSession> =>
     storeSession(
-      await execute<AuthSession>("/auth/login", {
+      await execute<AuthSession>("/auth/mfa/verify", {
         method: "POST",
         body: input,
+        skipAuth: true,
+        skipRefresh: true,
       }),
     ),
+  mfaStatus: (): Promise<MfaStatus> => execute<MfaStatus>("/auth/mfa"),
+  mfaSetup: (): Promise<MfaSetup> =>
+    execute<MfaSetup>("/auth/mfa/setup", { method: "POST" }),
+  mfaEnable: (code: string): Promise<MfaStatus> =>
+    execute<MfaStatus>("/auth/mfa/enable", {
+      method: "POST",
+      body: { code },
+    }),
+  mfaDisable: (code: string): Promise<MfaStatus> =>
+    execute<MfaStatus>("/auth/mfa/disable", {
+      method: "POST",
+      body: { code },
+    }),
   refresh: refreshSession,
   logout: async (): Promise<void> => {
     try {
@@ -1502,7 +1530,12 @@ export type {
   AgingSummary,
   AssistantBrief,
   AuditEntry,
+  AuthLoginResult,
   AuthSession,
+  MfaChallenge,
+  MfaSetup,
+  MfaStatus,
+  MfaVerifyInput,
   AutomationAction,
   AutomationConditions,
   AutomationRun,

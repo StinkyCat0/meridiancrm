@@ -477,8 +477,12 @@ export function ProfileSection() {
                     <span className="font-medium">
                       {user?.email ?? "your email address"}
                     </span>
-                    . It expires in {mfaExpiresIn ?? 10} minutes. Check your
-                    spam or junk folder if it does not arrive.
+                    . It expires in{" "}
+                    {mfaExpiresIn
+                      ? Math.max(1, Math.ceil(mfaExpiresIn / 60))
+                      : 10}{" "}
+                    minutes. Check your spam or junk folder if it does not
+                    arrive.
                   </p>
                   <form
                     className="max-w-sm space-y-3"
@@ -572,9 +576,10 @@ export function ProfileSection() {
                 <span className="font-medium">
                   {user?.email ?? "your email address"}
                 </span>
-                . It expires in {mfaExpiresIn ?? 10} minutes. No authenticator
-                app is required. Check your spam or junk folder if it does not
-                arrive.
+                . It expires in{" "}
+                {mfaExpiresIn ? Math.max(1, Math.ceil(mfaExpiresIn / 60)) : 10}{" "}
+                minutes. No authenticator app is required. Check your spam or
+                junk folder if it does not arrive.
               </p>
               <form
                 className="max-w-sm space-y-3"

@@ -109,8 +109,13 @@ demo workspace. The seed deletes and recreates that workspace, so avoid running 
 database you cannot restore.
 
 The CRM has no password form. Staff sign in at the Meridian website login; an account with CRM
-access is handed to the CRM automatically. For the local demo, run the website repository with its
-demo seed and point `VITE_WEBSITE_URL` at that website origin.
+access is handed to the CRM automatically. In development the CRM defaults to the local website at
+`http://localhost:5174` and never falls back to the live site. For the local demo, run the website
+repository with its demo seed, put its web dev server on port 5174
+(`npm run dev -w @meridian/website-web -- --port 5174`), set `CRM_URL=http://localhost:5173` there,
+and configure `WEBSITE_STUDIO_URL`/`WEBSITE_STUDIO_TOKEN` on the CRM API. Set `VITE_WEBSITE_URL`
+(see `apps/web/.env.example`) to use a different website origin. Production builds keep the
+`https://meridianstudios.org` default.
 
 Demo CRM memberships created by this seed (all use the website password `Meridian2026!`):
 

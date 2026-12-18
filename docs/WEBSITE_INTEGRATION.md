@@ -208,8 +208,9 @@ audited as `auth.website_handoff` with the website user id only. Rate limit: 10 
 re-checked on every request). The browser never receives the service token. Writes are audited with
 the `studio.*` actions listed in [`docs/API.md`](./API.md#website-studio). Unconfigured bridges return
 `503`; timeouts, network failures, and website 5xx return `502 BAD_GATEWAY`. Rate limit:
-120 requests/minute. The CRM web build uses `VITE_WEBSITE_URL` for "open website"/demo links and
-defaults to `https://meridianstudios.org`.
+120 requests/minute. The CRM web build uses `VITE_WEBSITE_URL` for "open website"/demo links.
+Development falls back to `http://localhost:5174` so local sessions never touch the live site;
+production builds fall back to `https://meridianstudios.org`.
 
 ## Hosting on the Meridian domain
 

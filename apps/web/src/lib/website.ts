@@ -1,14 +1,21 @@
-// The website is the only identity provider for the CRM. Staff sign in at
-// meridianstudios.org/login and return through the one-time handoff.
+// The website is the only identity provider for the CRM. Staff sign in on the
+// Meridian website and return through the one-time handoff.
 const configuredOrigin = (
   (import.meta.env.VITE_WEBSITE_URL as string | undefined) ??
   (import.meta.env.VITE_WEBSITE_PUBLIC_URL as string | undefined) ??
   ""
 ).trim();
 
-export const WEBSITE_ORIGIN = (
-  configuredOrigin || "https://meridianstudios.org"
-).replace(/\/+$/, "");
+// Local development must never fall back to the live website; point at the
+// local website dev server instead. Production builds keep the public origin.
+const defaultOrigin = import.meta.env.DEV
+  ? "http://localhost:5174"
+  : "https://meridianstudios.org";
+
+export const WEBSITE_ORIGIN = (configuredOrigin || defaultOrigin).replace(
+  /\/+$/,
+  "",
+);
 
 // The query string also avoids a stale HTML entry cached before the website
 // removed its own CRM sign-in link.

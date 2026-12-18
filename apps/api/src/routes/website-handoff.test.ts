@@ -183,6 +183,7 @@ describe("POST /auth/website/handoff", () => {
     expect(enable.statusCode).toBe(200);
 
     fetchMock.mockResolvedValueOnce(jsonResponse(previewPayload));
+    fetchMock.mockResolvedValueOnce(jsonResponse({ sent: true }));
     const response = await handoff();
 
     expect(response.statusCode).toBe(200);
@@ -197,6 +198,25 @@ describe("POST /auth/website/handoff", () => {
     expect(
       response.cookies.some((cookie) => cookie.name === "meridian_refresh"),
     ).toBe(false);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const [emailUrl, emailInit] = fetchMock.mock.calls[1] as [
+      string,
+      RequestInit,
+    ];
+    expect(emailUrl).toBe(`${STUDIO_URL}/api/studio/mfa-email`);
+    expect(emailInit.method).toBe("POST");
+    const emailPayload = JSON.parse(String(emailInit.body)) as {
+      to: string;
+      name: string;
+      code: string;
+      expiresInMinutes: number;
+    };
+    expect(emailPayload.to).toBe(previewPayload.email);
+    expect(emailPayload.name).toBe("Test Owner");
+    expect(emailPayload.code).toMatch(/^\d{6}$/);
+    expect(emailPayload.expiresInMinutes).toBe(10);
+    expect(response.body).not.toContain(`"${emailPayload.code}"`);
 
     const verify = await app.inject({
       method: "POST",

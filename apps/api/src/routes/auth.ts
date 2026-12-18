@@ -270,11 +270,7 @@ async function storeAndSendEmailMfaCode(user: {
       where: { id: user.id },
       data: { ...CLEAR_EMAIL_CODE },
     });
-    throw new AppError(
-      502,
-      "BAD_GATEWAY",
-      "Could not send verification code",
-    );
+    throw new AppError(502, "BAD_GATEWAY", "Could not send verification code");
   }
 }
 

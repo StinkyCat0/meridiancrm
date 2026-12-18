@@ -6,6 +6,7 @@ import {
   type AuditEntry,
   type AuthSession,
   type MfaChallenge,
+  type MfaEmailSent,
   type MfaSetup,
   type MfaStatus,
   type MfaVerifyInput,
@@ -864,6 +865,11 @@ const auth = {
       method: "POST",
       body: { code },
     }),
+  mfaEmailRequest: (purpose: "enable" | "disable"): Promise<MfaEmailSent> =>
+    execute<MfaEmailSent>("/auth/mfa/email/request", {
+      method: "POST",
+      body: { purpose },
+    }),
   refresh: refreshSession,
   logout: async (): Promise<void> => {
     try {
@@ -1506,6 +1512,7 @@ export type {
   AuditEntry,
   AuthSession,
   MfaChallenge,
+  MfaEmailSent,
   MfaSetup,
   MfaStatus,
   MfaVerifyInput,

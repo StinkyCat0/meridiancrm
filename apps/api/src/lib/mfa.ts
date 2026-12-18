@@ -4,6 +4,7 @@ import {
   createHash,
   createHmac,
   randomBytes,
+  randomInt,
   timingSafeEqual,
 } from "node:crypto";
 import { SignJWT, jwtVerify } from "jose";
@@ -18,6 +19,8 @@ const OTPAUTH_ISSUER = "Meridian CRM";
 
 export const MFA_CHALLENGE_TTL_SECONDS = 300;
 export const MFA_CHALLENGE_AUDIENCE = "meridian-web";
+export const MFA_EMAIL_CODE_TTL_SECONDS = 600;
+export const MFA_EMAIL_MAX_ATTEMPTS = 5;
 
 const challengeKey = new TextEncoder().encode(config.jwtSecret);
 
@@ -132,6 +135,32 @@ export function otpauthUrl(email: string, secret: string): string {
     `period=${TOTP_PERIOD_SECONDS}`,
   ].join("&");
   return `otpauth://totp/${encodeURIComponent(label)}?${params}`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Email verification codes                                                    */
+/* -------------------------------------------------------------------------- */
+
+/** A cryptographically random six-digit code sent to the user's email. */
+export function generateEmailMfaCode(): string {
+  return String(randomInt(0, 1_000_000)).padStart(6, "0");
+}
+
+/** HMAC-SHA256 of an email MFA code keyed by the JWT secret. */
+export function hashEmailMfaCode(code: string): string {
+  return createHmac("sha256", config.jwtSecret)
+    .update(code, "utf8")
+    .digest("hex");
+}
+
+/** Constant-time comparison of a submitted code against a stored hash. */
+export function verifyEmailMfaCode(code: string, storedHash: string): boolean {
+  if (!/^\d{6}$/.test(code)) return false;
+  const provided = Buffer.from(hashEmailMfaCode(code), "utf8");
+  const expected = Buffer.from(storedHash, "utf8");
+  return (
+    provided.length === expected.length && timingSafeEqual(provided, expected)
+  );
 }
 
 /* -------------------------------------------------------------------------- */

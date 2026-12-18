@@ -6,6 +6,7 @@ import {
   changePasswordSchema,
   loginSchema,
   mfaCodeSchema,
+  mfaEmailRequestSchema,
   mfaVerifySchema,
   registerSchema,
   updateProfileSchema,
@@ -43,11 +44,16 @@ import {
 import { prisma } from "../lib/db.js";
 import {
   MFA_CHALLENGE_TTL_SECONDS,
+  MFA_EMAIL_CODE_TTL_SECONDS,
+  MFA_EMAIL_MAX_ATTEMPTS,
   createMfaChallenge,
   decryptSecret,
   encryptSecret,
+  generateEmailMfaCode,
   generateSecret,
+  hashEmailMfaCode,
   otpauthUrl,
+  verifyEmailMfaCode,
   verifyMfaChallenge,
   verifyTotp,
 } from "../lib/mfa.js";
@@ -211,6 +217,152 @@ function handoffFailure(error: unknown): never {
   throw error;
 }
 
+type EmailCodeFields = {
+  id: string;
+  mfaEmailCodeHash: string | null;
+  mfaEmailCodeExpiresAt: Date | null;
+  mfaEmailCodeAttempts: number;
+};
+
+const CLEAR_EMAIL_CODE = {
+  mfaEmailCodeHash: null,
+  mfaEmailCodeExpiresAt: null,
+  mfaEmailCodeAttempts: 0,
+} as const;
+
+/**
+ * Generates a fresh email MFA code, stores only its HMAC hash with a
+ * 10-minute expiry, and delivers it through the website Studio service. When
+ * Studio is not configured (test/dev) the code is stored but not sent.
+ * Delivery failures clear the stored code and surface a generic 502.
+ */
+async function storeAndSendEmailMfaCode(user: {
+  id: string;
+  email: string;
+  name: string;
+}): Promise<void> {
+  const code = generateEmailMfaCode();
+  const expiresAt = new Date(Date.now() + MFA_EMAIL_CODE_TTL_SECONDS * 1000);
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      mfaEmailCodeHash: hashEmailMfaCode(code),
+      mfaEmailCodeExpiresAt: expiresAt,
+      mfaEmailCodeAttempts: 0,
+    },
+  });
+
+  if (!studioConfigured()) return;
+
+  try {
+    await websiteStudioRequest("/mfa-email", {
+      method: "POST",
+      body: {
+        to: user.email,
+        name: user.name,
+        code,
+        expiresInMinutes: MFA_EMAIL_CODE_TTL_SECONDS / 60,
+      },
+    });
+  } catch {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...CLEAR_EMAIL_CODE },
+    });
+    throw new AppError(
+      502,
+      "BAD_GATEWAY",
+      "Could not send verification code",
+    );
+  }
+}
+
+async function sendEmailMfaChallenge(user: {
+  id: string;
+  email: string;
+  name: string;
+}) {
+  await storeAndSendEmailMfaCode(user);
+  return {
+    mfaRequired: true as const,
+    challengeToken: await createMfaChallenge(user.id),
+    expiresIn: MFA_CHALLENGE_TTL_SECONDS,
+  };
+}
+
+/**
+ * Checks a submitted code against the stored email code, enforcing expiry and
+ * the attempt cap. Clears the code on expiry, lockout, or success so a code is
+ * single-use. Returns true on a match.
+ */
+async function verifyStoredEmailCode(
+  user: EmailCodeFields,
+  code: string,
+): Promise<boolean> {
+  if (!user.mfaEmailCodeHash) return false;
+
+  if (
+    !user.mfaEmailCodeExpiresAt ||
+    user.mfaEmailCodeExpiresAt.getTime() <= Date.now()
+  ) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...CLEAR_EMAIL_CODE },
+    });
+    return false;
+  }
+
+  if (user.mfaEmailCodeAttempts >= MFA_EMAIL_MAX_ATTEMPTS) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...CLEAR_EMAIL_CODE },
+    });
+    return false;
+  }
+
+  if (!verifyEmailMfaCode(code, user.mfaEmailCodeHash)) {
+    const attempts = user.mfaEmailCodeAttempts + 1;
+    await prisma.user.update({
+      where: { id: user.id },
+      data:
+        attempts >= MFA_EMAIL_MAX_ATTEMPTS
+          ? { ...CLEAR_EMAIL_CODE }
+          : { mfaEmailCodeAttempts: attempts },
+    });
+    return false;
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { ...CLEAR_EMAIL_CODE },
+  });
+  return true;
+}
+
+/** Accepts a current email code or, for compatibility, a TOTP code. */
+async function verifyMfaCode(
+  user: EmailCodeFields & { mfaSecret: string | null },
+  code: string,
+): Promise<boolean> {
+  if (await verifyStoredEmailCode(user, code)) return true;
+
+  if (!user.mfaSecret) return false;
+  let codeOk = false;
+  try {
+    codeOk = verifyTotp(decryptSecret(user.mfaSecret), code);
+  } catch {
+    codeOk = false;
+  }
+  if (codeOk && (user.mfaEmailCodeHash || user.mfaEmailCodeAttempts > 0)) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...CLEAR_EMAIL_CODE },
+    });
+  }
+  return codeOk;
+}
+
 let dummyPasswordHash: Promise<string> | null = null;
 
 /** Fixed hash verified on unknown emails so login latency does not reveal account existence. */
@@ -352,12 +504,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         throw unauthorized("This account is not attached to a workspace");
 
       if (user.mfaEnabled) {
-        const challengeToken = await createMfaChallenge(user.id);
-        return reply.status(200).send({
-          mfaRequired: true,
-          challengeToken,
-          expiresIn: MFA_CHALLENGE_TTL_SECONDS,
-        });
+        return reply.status(200).send(await sendEmailMfaChallenge(user));
       }
 
       const role = membership.role as Role;
@@ -403,15 +550,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const membership = user.memberships[0];
       if (!membership)
         throw forbidden("This account is not attached to a workspace");
-      if (!user.mfaEnabled || !user.mfaSecret)
+      if (!user.mfaEnabled)
         throw unauthorized("This verification challenge is invalid or expired");
 
-      let codeOk = false;
-      try {
-        codeOk = verifyTotp(decryptSecret(user.mfaSecret), body.code);
-      } catch {
-        codeOk = false;
-      }
+      const codeOk = await verifyMfaCode(user, body.code);
       if (!codeOk) throw unauthorized("Invalid verification code");
 
       const role = membership.role as Role;
@@ -501,6 +643,44 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   );
 
   app.post(
+    "/auth/mfa/email/request",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 5, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Email a verification code to enable or disable MFA",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const body = parseOrThrow(mfaEmailRequestSchema, request.body);
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user) throw unauthorized();
+      if (body.purpose === "enable" && user.mfaEnabled) {
+        throw conflict("MFA is already enabled");
+      }
+      if (body.purpose === "disable" && !user.mfaEnabled) {
+        throw conflict("MFA is not enabled");
+      }
+      if (!studioConfigured()) {
+        throw new AppError(
+          503,
+          ERROR_CODES.SERVICE_UNAVAILABLE,
+          "Email verification is not configured",
+        );
+      }
+
+      await storeAndSendEmailMfaCode(user);
+      return reply.status(200).send({
+        sent: true as const,
+        expiresIn: MFA_EMAIL_CODE_TTL_SECONDS,
+      });
+    },
+  );
+
+  app.post(
     "/auth/mfa/enable",
     {
       preHandler: authenticate,
@@ -517,25 +697,36 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const user = await prisma.user.findUnique({ where: { id: auth.userId } });
       if (!user) throw unauthorized();
       if (user.mfaEnabled) throw conflict("MFA is already enabled");
-      if (!user.mfaSecret) {
+
+      const enrollingByEmail = Boolean(user.mfaEmailCodeHash);
+      if (!enrollingByEmail && !user.mfaSecret) {
         throw conflict("Start MFA setup before enabling it");
       }
 
       let codeOk = false;
-      try {
-        codeOk = verifyTotp(decryptSecret(user.mfaSecret), body.code);
-      } catch {
-        codeOk = false;
+      if (enrollingByEmail) {
+        codeOk = await verifyStoredEmailCode(user, body.code);
+      } else if (user.mfaSecret) {
+        try {
+          codeOk = verifyTotp(decryptSecret(user.mfaSecret), body.code);
+        } catch {
+          codeOk = false;
+        }
       }
       if (!codeOk) throw unauthorized("Invalid verification code");
 
       await prisma.user.update({
         where: { id: user.id },
-        data: { mfaEnabled: true, mfaEnabledAt: new Date() },
+        data: {
+          mfaEnabled: true,
+          mfaEnabledAt: new Date(),
+          ...(enrollingByEmail ? { mfaSecret: null } : {}),
+          ...CLEAR_EMAIL_CODE,
+        },
       });
       // A session created before enrollment must not keep bypassing MFA. Revoke
       // every refresh token, then issue one for the device that just proved the
-      // TOTP code so it does not get logged out at the next access-token expiry.
+      // code so it does not get logged out at the next access-token expiry.
       await prisma.refreshToken.updateMany({
         where: { userId: user.id, revokedAt: null },
         data: { revokedAt: new Date() },
@@ -577,21 +768,21 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const body = parseOrThrow(mfaCodeSchema, request.body);
       const user = await prisma.user.findUnique({ where: { id: auth.userId } });
       if (!user) throw unauthorized();
-      if (!user.mfaEnabled || !user.mfaSecret) {
+      if (!user.mfaEnabled) {
         throw conflict("MFA is not enabled");
       }
 
-      let codeOk = false;
-      try {
-        codeOk = verifyTotp(decryptSecret(user.mfaSecret), body.code);
-      } catch {
-        codeOk = false;
-      }
+      const codeOk = await verifyMfaCode(user, body.code);
       if (!codeOk) throw unauthorized("Invalid verification code");
 
       await prisma.user.update({
         where: { id: user.id },
-        data: { mfaEnabled: false, mfaSecret: null, mfaEnabledAt: null },
+        data: {
+          mfaEnabled: false,
+          mfaSecret: null,
+          mfaEnabledAt: null,
+          ...CLEAR_EMAIL_CODE,
+        },
       });
 
       await audit({
@@ -651,11 +842,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const { user, membership } = await resolveCrmIdentity(claims.email);
 
       if (user.mfaEnabled) {
-        return reply.status(200).send({
-          mfaRequired: true,
-          challengeToken: await createMfaChallenge(user.id),
-          expiresIn: MFA_CHALLENGE_TTL_SECONDS,
-        });
+        return reply.status(200).send(await sendEmailMfaChallenge(user));
       }
 
       const role = membership.role as Role;
@@ -749,11 +936,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         const { user, membership } = await resolveCrmIdentity(preview.email);
 
         if (user.mfaEnabled) {
-          return reply.status(200).send({
-            mfaRequired: true,
-            challengeToken: await createMfaChallenge(user.id),
-            expiresIn: MFA_CHALLENGE_TTL_SECONDS,
-          });
+          return reply.status(200).send(await sendEmailMfaChallenge(user));
         }
 
         const role = membership.role as Role;

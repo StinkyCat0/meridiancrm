@@ -38,6 +38,16 @@ export const mfaCodeSchema = z.object({
 });
 export type MfaCodeInput = z.infer<typeof mfaCodeSchema>;
 
+export const mfaEmailRequestSchema = z.object({
+  purpose: z.enum(["enable", "disable"]),
+});
+export type MfaEmailRequestInput = z.infer<typeof mfaEmailRequestSchema>;
+
+export interface MfaEmailSent {
+  sent: true;
+  expiresIn: number;
+}
+
 export const websiteExchangeSchema = z.object({
   token: z.string().min(20).max(4000),
 });

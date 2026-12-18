@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MfaSetup } from "@meridian/contracts";
 import { LogOut, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -21,7 +20,7 @@ import { useAuth } from "../../lib/auth";
 import { goToWebsiteLogin } from "../../lib/website";
 import { queryKeys } from "../../lib/query";
 
-/** Matches the six-digit codes authenticator apps generate. */
+/** Matches the six-digit codes emailed for two-factor verification. */
 const MFA_CODE_PATTERN = /^\d{6}$/;
 
 function messageFor(error: unknown, fallback: string): string {
@@ -41,13 +40,17 @@ export function ProfileSection() {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [savingPassword, setSavingPassword] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
-  const [mfaSetup, setMfaSetup] = useState<MfaSetup | null>(null);
+  const [mfaPurpose, setMfaPurpose] = useState<"enable" | "disable" | null>(
+    null,
+  );
+  const [mfaExpiresIn, setMfaExpiresIn] = useState<number | null>(null);
   const [mfaCode, setMfaCode] = useState("");
   const [disableCode, setDisableCode] = useState("");
   const [mfaError, setMfaError] = useState<string | null>(null);
-  const [startingMfaSetup, setStartingMfaSetup] = useState(false);
+  const [sendingMfaCode, setSendingMfaCode] = useState(false);
   const [enablingMfa, setEnablingMfa] = useState(false);
   const [disablingMfa, setDisablingMfa] = useState(false);
+  const sendingMfaCodeRef = useRef(false);
   const enablingMfaRef = useRef(false);
   const disablingMfaRef = useRef(false);
 
@@ -137,25 +140,36 @@ export function ProfileSection() {
     }
   }
 
-  async function handleStartMfaSetup() {
+  async function handleSendMfaCode(purpose: "enable" | "disable") {
+    if (sendingMfaCodeRef.current) return;
+    sendingMfaCodeRef.current = true;
     setMfaError(null);
-    setStartingMfaSetup(true);
+    setSendingMfaCode(true);
     try {
-      const result = await api.auth.mfaSetup();
-      setMfaSetup(result);
-      setMfaCode("");
+      const result = await api.auth.mfaEmailRequest(purpose);
+      setMfaPurpose(purpose);
+      setMfaExpiresIn(result.expiresIn);
+      if (purpose === "enable") {
+        setMfaCode("");
+      } else {
+        setDisableCode("");
+      }
+      toast.success("Verification code sent to your email");
     } catch (cause) {
-      const message = messageFor(cause, "Could not start two-factor setup.");
+      const message = messageFor(cause, "Could not send a verification code.");
       setMfaError(message);
       toast.error(message);
     } finally {
-      setStartingMfaSetup(false);
+      sendingMfaCodeRef.current = false;
+      setSendingMfaCode(false);
     }
   }
 
-  function cancelMfaSetup() {
-    setMfaSetup(null);
+  function cancelMfaChallenge() {
+    setMfaPurpose(null);
+    setMfaExpiresIn(null);
     setMfaCode("");
+    setDisableCode("");
     setMfaError(null);
   }
 
@@ -165,7 +179,7 @@ export function ProfileSection() {
 
     const code = rawCode.trim();
     if (!MFA_CODE_PATTERN.test(code)) {
-      setMfaError("Enter the 6-digit code from your authenticator app.");
+      setMfaError("Enter the 6-digit code emailed to you.");
       setMfaCode("");
       return;
     }
@@ -175,8 +189,7 @@ export function ProfileSection() {
     try {
       const status = await api.auth.mfaEnable(code);
       queryClient.setQueryData(queryKeys.auth.mfaStatus, status);
-      setMfaSetup(null);
-      setMfaCode("");
+      cancelMfaChallenge();
       await queryClient.invalidateQueries({
         queryKey: queryKeys.auth.mfaStatus,
       });
@@ -201,7 +214,7 @@ export function ProfileSection() {
 
     const code = rawCode.trim();
     if (!MFA_CODE_PATTERN.test(code)) {
-      setMfaError("Enter the current 6-digit code to disable two-factor.");
+      setMfaError("Enter the 6-digit code emailed to you.");
       setDisableCode("");
       return;
     }
@@ -211,7 +224,7 @@ export function ProfileSection() {
     try {
       const status = await api.auth.mfaDisable(code);
       queryClient.setQueryData(queryKeys.auth.mfaStatus, status);
-      setDisableCode("");
+      cancelMfaChallenge();
       await queryClient.invalidateQueries({
         queryKey: queryKeys.auth.mfaStatus,
       });
@@ -425,9 +438,8 @@ export function ProfileSection() {
           <div>
             <CardTitle>Two-factor authentication</CardTitle>
             <CardDescription className="mt-1">
-              Require a 6-digit code from an authenticator app such as Google
-              Authenticator, 1Password, or Authy when you sign in. No email code
-              is sent.
+              Require a 6-digit code emailed to your account when you sign in.
+              No authenticator app is required.
             </CardDescription>
           </div>
         </CardHeader>
@@ -453,71 +465,117 @@ export function ProfileSection() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="success">Enabled</Badge>
                 <p className="text-sm text-muted">
-                  Sign-in requires a 6-digit code from your authenticator app
-                  (Google Authenticator, 1Password, or Authy). No email code is
-                  sent.
+                  Sign-in requires a 6-digit code emailed to your account. No
+                  authenticator app is required.
                 </p>
               </div>
 
-              <form
-                className="max-w-sm space-y-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void disableMfa(disableCode);
-                }}
-                noValidate
-              >
-                <Field
-                  label="Current code"
-                  htmlFor="mfa-disable-code"
-                  hint="Enter the current 6-digit code to turn two-factor authentication off."
-                  error={mfaError}
-                  required
-                >
-                  <OtpInput
-                    aria-label="Current code"
-                    value={disableCode}
-                    onChange={setDisableCode}
-                    onComplete={(code) => void disableMfa(code)}
-                    disabled={disablingMfa}
-                    invalid={Boolean(mfaError)}
-                    autoFocus
-                  />
-                </Field>
+              {mfaPurpose === "disable" ? (
+                <div className="space-y-3">
+                  <p className="text-sm text-fg">
+                    We emailed a 6-digit code to{" "}
+                    <span className="font-medium">
+                      {user?.email ?? "your email address"}
+                    </span>
+                    . It expires in {mfaExpiresIn ?? 10} minutes. Check your
+                    spam or junk folder if it does not arrive.
+                  </p>
+                  <form
+                    className="max-w-sm space-y-3"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void disableMfa(disableCode);
+                    }}
+                    noValidate
+                  >
+                    <Field
+                      label="Email code"
+                      htmlFor="mfa-disable-code"
+                      hint="Enter the 6-digit code we emailed you."
+                      error={mfaError}
+                      required
+                    >
+                      <OtpInput
+                        id="mfa-disable-code"
+                        aria-label="Email verification code"
+                        value={disableCode}
+                        onChange={setDisableCode}
+                        onComplete={(code) => void disableMfa(code)}
+                        disabled={disablingMfa || sendingMfaCode}
+                        invalid={Boolean(mfaError)}
+                        autoFocus
+                      />
+                    </Field>
 
-                <Button type="submit" variant="danger" loading={disablingMfa}>
-                  Disable two-factor authentication
-                </Button>
-              </form>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="submit"
+                        variant="danger"
+                        loading={disablingMfa}
+                        disabled={sendingMfaCode}
+                      >
+                        Verify and disable
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        loading={sendingMfaCode}
+                        disabled={disablingMfa}
+                        onClick={() => void handleSendMfaCode("disable")}
+                      >
+                        Resend code
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={disablingMfa || sendingMfaCode}
+                        onClick={cancelMfaChallenge}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </form>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="text-sm text-muted">
+                    To turn two-factor authentication off, we will email a
+                    6-digit code to{" "}
+                    <span className="font-medium">
+                      {user?.email ?? "your email address"}
+                    </span>
+                    . Check your spam or junk folder if it does not arrive.
+                  </p>
+                  {mfaError ? (
+                    <p
+                      role="alert"
+                      className="text-sm leading-relaxed text-danger"
+                    >
+                      {mfaError}
+                    </p>
+                  ) : null}
+                  <Button
+                    variant="danger"
+                    loading={sendingMfaCode}
+                    disabled={sendingMfaCode}
+                    onClick={() => void handleSendMfaCode("disable")}
+                  >
+                    Send code to disable
+                  </Button>
+                </div>
+              )}
             </div>
-          ) : mfaSetup ? (
-            <div className="space-y-4">
-              <div className="space-y-3">
-                <p className="text-sm text-fg">
-                  Add this account to an authenticator app (Google
-                  Authenticator, 1Password, or Authy), then enter the code it
-                  shows. No email code is sent.
-                </p>
-                <div className="space-y-1">
-                  <p className="label-micro">Setup key</p>
-                  <code
-                    aria-label="Two-factor setup key"
-                    className="block select-all break-all rounded-input border border-border bg-surface-2 px-3 py-2 font-mono text-xs text-fg"
-                  >
-                    {mfaSetup.secret}
-                  </code>
-                </div>
-                <div className="space-y-1">
-                  <p className="label-micro">otpauth URL</p>
-                  <code
-                    aria-label="Two-factor otpauth URL"
-                    className="block select-all break-all rounded-input border border-border bg-surface-2 px-3 py-2 font-mono text-xs text-fg"
-                  >
-                    {mfaSetup.otpauthUrl}
-                  </code>
-                </div>
-              </div>
-
+          ) : mfaPurpose === "enable" ? (
+            <div className="space-y-3">
+              <p className="text-sm text-fg">
+                We emailed a 6-digit code to{" "}
+                <span className="font-medium">
+                  {user?.email ?? "your email address"}
+                </span>
+                . It expires in {mfaExpiresIn ?? 10} minutes. No authenticator
+                app is required. Check your spam or junk folder if it does not
+                arrive.
+              </p>
               <form
                 className="max-w-sm space-y-3"
                 onSubmit={(event) => {
@@ -527,32 +585,47 @@ export function ProfileSection() {
                 noValidate
               >
                 <Field
-                  label="Verification code"
+                  label="Email code"
                   htmlFor="mfa-enable-code"
-                  hint="Enter the 6-digit code from your authenticator app."
+                  hint="Enter the 6-digit code we emailed you."
                   error={mfaError}
                   required
                 >
                   <OtpInput
-                    aria-label="Verification code"
+                    id="mfa-enable-code"
+                    aria-label="Email verification code"
                     value={mfaCode}
                     onChange={setMfaCode}
                     onComplete={(code) => void enableMfa(code)}
-                    disabled={enablingMfa}
+                    disabled={enablingMfa || sendingMfaCode}
                     invalid={Boolean(mfaError)}
                     autoFocus
                   />
                 </Field>
 
                 <div className="flex flex-wrap gap-2">
-                  <Button type="submit" variant="primary" loading={enablingMfa}>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    loading={enablingMfa}
+                    disabled={sendingMfaCode}
+                  >
                     Verify and enable
                   </Button>
                   <Button
                     type="button"
-                    variant="ghost"
+                    variant="secondary"
+                    loading={sendingMfaCode}
                     disabled={enablingMfa}
-                    onClick={cancelMfaSetup}
+                    onClick={() => void handleSendMfaCode("enable")}
+                  >
+                    Resend code
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={enablingMfa || sendingMfaCode}
+                    onClick={cancelMfaChallenge}
                   >
                     Cancel
                   </Button>
@@ -563,8 +636,8 @@ export function ProfileSection() {
             <div className="space-y-3">
               <p className="text-sm text-muted">
                 Two-factor authentication is off. Add an extra layer of
-                protection with a code from an authenticator app (Google
-                Authenticator, 1Password, or Authy). No email code is sent.
+                protection with a 6-digit code emailed to your account when you
+                sign in. No authenticator app is required.
               </p>
               {mfaError ? (
                 <p role="alert" className="text-sm leading-relaxed text-danger">
@@ -573,11 +646,12 @@ export function ProfileSection() {
               ) : null}
               <Button
                 variant="primary"
-                loading={startingMfaSetup}
-                onClick={() => void handleStartMfaSetup()}
+                loading={sendingMfaCode}
+                disabled={sendingMfaCode}
+                onClick={() => void handleSendMfaCode("enable")}
               >
                 <ShieldCheck className="size-4" aria-hidden="true" />
-                Set up authenticator
+                Send code to verify email
               </Button>
             </div>
           )}

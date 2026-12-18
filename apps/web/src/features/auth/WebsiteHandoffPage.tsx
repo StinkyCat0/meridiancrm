@@ -162,9 +162,10 @@ export default function WebsiteHandoffPage() {
           <Card className="p-5">
             <p className="label-micro">Two-factor authentication</p>
             <p className="mt-2 text-sm leading-relaxed text-muted">
-              Enter the 6-digit code from your authenticator app for{" "}
-              {preview?.email ?? "your CRM account"}. No email code is sent —
-              the one-time website link has already been used.
+              Enter the 6-digit code sent to{" "}
+              {preview?.email ?? "your email address"}. It expires shortly;
+              check spam if it does not arrive. The one-time website link has
+              already been used.
             </p>
             <form
               className="mt-4 space-y-3"

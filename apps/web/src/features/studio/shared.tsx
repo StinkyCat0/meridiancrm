@@ -9,17 +9,11 @@ import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { IconButton } from "../../components/ui/IconButton";
 import { cn } from "../../lib/utils";
+import { WEBSITE_ORIGIN } from "../../lib/website";
 import { apiErrorMessage } from "../companies/lib";
 
-const WEBSITE_ORIGIN = (
-  (import.meta.env.VITE_WEBSITE_URL as string | undefined) ??
-  (import.meta.env.VITE_WEBSITE_PUBLIC_URL as string | undefined) ??
-  ""
-).replace(/\/+$/, "");
-
 /** Public website root, used for demo and account links. */
-export const STUDIO_WEBSITE_ORIGIN =
-  WEBSITE_ORIGIN || "https://meridianstudios.org";
+export const STUDIO_WEBSITE_ORIGIN = WEBSITE_ORIGIN;
 
 export function websiteUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;

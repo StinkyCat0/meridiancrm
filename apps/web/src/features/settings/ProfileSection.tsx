@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MfaSetup } from "@meridian/contracts";
 import { LogOut, ShieldCheck } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { api, ApiError } from "@meridian/api-client";
 import { Avatar } from "../../components/ui/Avatar";
@@ -16,6 +16,7 @@ import {
 } from "../../components/ui/Card";
 import { Field } from "../../components/ui/Field";
 import { Input } from "../../components/ui/Input";
+import { OtpInput } from "../../components/ui/OtpInput";
 import { useAuth } from "../../lib/auth";
 import { goToWebsiteLogin } from "../../lib/website";
 import { queryKeys } from "../../lib/query";
@@ -47,6 +48,8 @@ export function ProfileSection() {
   const [startingMfaSetup, setStartingMfaSetup] = useState(false);
   const [enablingMfa, setEnablingMfa] = useState(false);
   const [disablingMfa, setDisablingMfa] = useState(false);
+  const enablingMfaRef = useRef(false);
+  const disablingMfaRef = useRef(false);
 
   const mfaStatusQuery = useQuery({
     queryKey: queryKeys.auth.mfaStatus,
@@ -156,19 +159,21 @@ export function ProfileSection() {
     setMfaError(null);
   }
 
-  async function handleEnableMfa(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function enableMfa(rawCode: string) {
+    if (enablingMfaRef.current) return;
     setMfaError(null);
 
-    const trimmedCode = mfaCode.trim();
-    if (!MFA_CODE_PATTERN.test(trimmedCode)) {
+    const code = rawCode.trim();
+    if (!MFA_CODE_PATTERN.test(code)) {
       setMfaError("Enter the 6-digit code from your authenticator app.");
+      setMfaCode("");
       return;
     }
 
+    enablingMfaRef.current = true;
     setEnablingMfa(true);
     try {
-      const status = await api.auth.mfaEnable(trimmedCode);
+      const status = await api.auth.mfaEnable(code);
       queryClient.setQueryData(queryKeys.auth.mfaStatus, status);
       setMfaSetup(null);
       setMfaCode("");
@@ -182,25 +187,29 @@ export function ProfileSection() {
         "Could not enable two-factor authentication.",
       );
       setMfaError(message);
+      setMfaCode("");
       toast.error(message);
     } finally {
+      enablingMfaRef.current = false;
       setEnablingMfa(false);
     }
   }
 
-  async function handleDisableMfa(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function disableMfa(rawCode: string) {
+    if (disablingMfaRef.current) return;
     setMfaError(null);
 
-    const trimmedCode = disableCode.trim();
-    if (!MFA_CODE_PATTERN.test(trimmedCode)) {
+    const code = rawCode.trim();
+    if (!MFA_CODE_PATTERN.test(code)) {
       setMfaError("Enter the current 6-digit code to disable two-factor.");
+      setDisableCode("");
       return;
     }
 
+    disablingMfaRef.current = true;
     setDisablingMfa(true);
     try {
-      const status = await api.auth.mfaDisable(trimmedCode);
+      const status = await api.auth.mfaDisable(code);
       queryClient.setQueryData(queryKeys.auth.mfaStatus, status);
       setDisableCode("");
       await queryClient.invalidateQueries({
@@ -213,8 +222,10 @@ export function ProfileSection() {
         "Could not disable two-factor authentication.",
       );
       setMfaError(message);
+      setDisableCode("");
       toast.error(message);
     } finally {
+      disablingMfaRef.current = false;
       setDisablingMfa(false);
     }
   }
@@ -414,8 +425,9 @@ export function ProfileSection() {
           <div>
             <CardTitle>Two-factor authentication</CardTitle>
             <CardDescription className="mt-1">
-              Require a 6-digit code from your authenticator app when you sign
-              in.
+              Require a 6-digit code from an authenticator app such as Google
+              Authenticator, 1Password, or Authy when you sign in. No email code
+              is sent.
             </CardDescription>
           </div>
         </CardHeader>
@@ -441,48 +453,37 @@ export function ProfileSection() {
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone="success">Enabled</Badge>
                 <p className="text-sm text-muted">
-                  Sign-in requires a 6-digit code from your authenticator app.
+                  Sign-in requires a 6-digit code from your authenticator app
+                  (Google Authenticator, 1Password, or Authy). No email code is
+                  sent.
                 </p>
               </div>
 
               <form
                 className="max-w-sm space-y-3"
-                onSubmit={(event) => void handleDisableMfa(event)}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void disableMfa(disableCode);
+                }}
                 noValidate
               >
                 <Field
                   label="Current code"
                   htmlFor="mfa-disable-code"
                   hint="Enter the current 6-digit code to turn two-factor authentication off."
+                  error={mfaError}
                   required
                 >
-                  <Input
-                    id="mfa-disable-code"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    pattern="[0-9]*"
-                    maxLength={6}
-                    placeholder="000000"
+                  <OtpInput
+                    aria-label="Current code"
                     value={disableCode}
-                    onChange={(event) =>
-                      setDisableCode(
-                        event.target.value.replace(/\D/g, "").slice(0, 6),
-                      )
-                    }
+                    onChange={setDisableCode}
+                    onComplete={(code) => void disableMfa(code)}
+                    disabled={disablingMfa}
                     invalid={Boolean(mfaError)}
-                    required
+                    autoFocus
                   />
                 </Field>
-
-                {mfaError ? (
-                  <p
-                    role="alert"
-                    className="text-sm leading-relaxed text-danger"
-                  >
-                    {mfaError}
-                  </p>
-                ) : null}
 
                 <Button type="submit" variant="danger" loading={disablingMfa}>
                   Disable two-factor authentication
@@ -493,8 +494,9 @@ export function ProfileSection() {
             <div className="space-y-4">
               <div className="space-y-3">
                 <p className="text-sm text-fg">
-                  Add this account to your authenticator app, then enter the
-                  code it shows.
+                  Add this account to an authenticator app (Google
+                  Authenticator, 1Password, or Authy), then enter the code it
+                  shows. No email code is sent.
                 </p>
                 <div className="space-y-1">
                   <p className="label-micro">Setup key</p>
@@ -518,43 +520,29 @@ export function ProfileSection() {
 
               <form
                 className="max-w-sm space-y-3"
-                onSubmit={(event) => void handleEnableMfa(event)}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void enableMfa(mfaCode);
+                }}
                 noValidate
               >
                 <Field
                   label="Verification code"
                   htmlFor="mfa-enable-code"
                   hint="Enter the 6-digit code from your authenticator app."
+                  error={mfaError}
                   required
                 >
-                  <Input
-                    id="mfa-enable-code"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    pattern="[0-9]*"
-                    maxLength={6}
-                    autoFocus
-                    placeholder="000000"
+                  <OtpInput
+                    aria-label="Verification code"
                     value={mfaCode}
-                    onChange={(event) =>
-                      setMfaCode(
-                        event.target.value.replace(/\D/g, "").slice(0, 6),
-                      )
-                    }
+                    onChange={setMfaCode}
+                    onComplete={(code) => void enableMfa(code)}
+                    disabled={enablingMfa}
                     invalid={Boolean(mfaError)}
-                    required
+                    autoFocus
                   />
                 </Field>
-
-                {mfaError ? (
-                  <p
-                    role="alert"
-                    className="text-sm leading-relaxed text-danger"
-                  >
-                    {mfaError}
-                  </p>
-                ) : null}
 
                 <div className="flex flex-wrap gap-2">
                   <Button type="submit" variant="primary" loading={enablingMfa}>
@@ -575,7 +563,8 @@ export function ProfileSection() {
             <div className="space-y-3">
               <p className="text-sm text-muted">
                 Two-factor authentication is off. Add an extra layer of
-                protection with a code from your authenticator app.
+                protection with a code from an authenticator app (Google
+                Authenticator, 1Password, or Authy). No email code is sent.
               </p>
               {mfaError ? (
                 <p role="alert" className="text-sm leading-relaxed text-danger">

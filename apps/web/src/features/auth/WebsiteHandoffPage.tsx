@@ -8,7 +8,7 @@ import { Avatar } from "../../components/ui/Avatar";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
-import { Input } from "../../components/ui/Input";
+import { OtpInput } from "../../components/ui/OtpInput";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { useAuth } from "../../lib/auth";
 import { WEBSITE_LOGIN_URL, goToWebsiteLogin } from "../../lib/website";
@@ -105,14 +105,27 @@ export default function WebsiteHandoffPage() {
   });
 
   const verifyMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (code: string) =>
       verifyMfa({
         challengeToken: challenge?.challengeToken ?? "",
-        code: totp,
+        code,
       }),
     onSuccess: () => navigate("/app/studio", { replace: true }),
-    onError: (error) => setMfaError(apiErrorMessage(error)),
+    onError: (error) => {
+      setMfaError(apiErrorMessage(error));
+      setTotp("");
+    },
   });
+
+  function submitCode(code: string): void {
+    if (verifyMutation.isPending) return;
+    setMfaError("");
+    if (!/^\d{6}$/.test(code)) {
+      setMfaError("Enter a 6-digit code from your authenticator app.");
+      return;
+    }
+    verifyMutation.mutate(code);
+  }
 
   const preview: WebsiteHandoffPreview | undefined = previewQuery.data;
 
@@ -149,35 +162,25 @@ export default function WebsiteHandoffPage() {
           <Card className="p-5">
             <p className="label-micro">Two-factor authentication</p>
             <p className="mt-2 text-sm leading-relaxed text-muted">
-              Enter the 6-digit code for {preview?.email ?? "your CRM account"}.
-              The one-time website link has already been used.
+              Enter the 6-digit code from your authenticator app for{" "}
+              {preview?.email ?? "your CRM account"}. No email code is sent —
+              the one-time website link has already been used.
             </p>
             <form
               className="mt-4 space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                setMfaError("");
-                if (!/^\d{6}$/.test(totp)) {
-                  setMfaError(
-                    "Enter a 6-digit code from your authenticator app.",
-                  );
-                  return;
-                }
-                verifyMutation.mutate();
+                submitCode(totp);
               }}
             >
-              <Input
+              <OtpInput
                 value={totp}
-                onChange={(event) =>
-                  setTotp(event.target.value.replace(/\D/g, "").slice(0, 6))
-                }
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                placeholder="000000"
-                aria-label="Six-digit authentication code"
-                maxLength={6}
+                onChange={setTotp}
+                onComplete={submitCode}
+                disabled={verifyMutation.isPending}
                 invalid={Boolean(mfaError)}
-                required
+                autoFocus
+                aria-label="Six-digit authentication code"
               />
               {mfaError ? (
                 <p role="alert" className="text-sm text-danger">

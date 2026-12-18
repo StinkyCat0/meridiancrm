@@ -38,28 +38,32 @@ curl -s -b cookies.txt -X POST http://localhost:4000/api/v1/auth/logout
 
 ### Auth
 
-| Method | Path                            | Auth   | Purpose                                                                                                                       |
-| ------ | ------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| POST   | `/auth/register`                | no     | Dev/test only; production registration is disabled.                                                                           |
-| POST   | `/auth/login`                   | no     | Dev/test only; 404 unless `ALLOW_PASSWORD_LOGIN=1`. Rate limited to 10/minute.                                                |
-| POST   | `/auth/refresh`                 | cookie | Rotate refresh token, return new access token.                                                                                |
-| POST   | `/auth/logout`                  | cookie | Revoke refresh token, clear cookie (204).                                                                                     |
-| GET    | `/auth/me`                      | yes    | Current user, workspace, role, and member count.                                                                              |
-| PATCH  | `/auth/me`                      | yes    | Update `name` and/or `avatarUrl`.                                                                                             |
-| POST   | `/auth/password`                | yes    | Change password; revokes active refresh tokens (204).                                                                         |
-| GET    | `/auth/invite/:token`           | no     | Inspect an invite: email, workspace, role, inviter.                                                                           |
-| POST   | `/auth/accept-invite`           | no     | Accept invite with token, name, password; start session (201). Password min 10 chars; email must not already have an account. |
-| POST   | `/auth/website/handoff/preview` | no     | Inspect a website handoff `code` without consuming it. Rate limited to 10/minute.                                             |
-| POST   | `/auth/website/handoff`         | no     | Consume a website handoff `code` and start a CRM session (200). Rate limited to 10/minute.                                    |
-| POST   | `/auth/mfa/verify`              | no     | Exchange a website-handoff MFA challenge plus a 6-digit code for a session. Rate limited to 10/minute.                        |
-| GET    | `/auth/mfa`                     | yes    | Whether MFA is enabled for the current user.                                                                                  |
-| POST   | `/auth/mfa/setup`               | yes    | Generate a pending TOTP secret and `otpauth://` URL. 409 if already enabled. Rate limited to 10/minute.                       |
-| POST   | `/auth/mfa/enable`              | yes    | Enable MFA after verifying the current 6-digit code. Rate limited to 10/minute.                                               |
-| POST   | `/auth/mfa/disable`             | yes    | Disable MFA after verifying the current 6-digit code. Rate limited to 10/minute.                                              |
+| Method | Path                            | Auth   | Purpose                                                                                                                          |
+| ------ | ------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/auth/register`                | no     | Dev/test only; production registration is disabled.                                                                              |
+| POST   | `/auth/login`                   | no     | Dev/test only; 404 unless `ALLOW_PASSWORD_LOGIN=1`. Rate limited to 10/minute.                                                   |
+| POST   | `/auth/refresh`                 | cookie | Rotate refresh token, return new access token.                                                                                   |
+| POST   | `/auth/logout`                  | cookie | Revoke refresh token, clear cookie (204).                                                                                        |
+| GET    | `/auth/me`                      | yes    | Current user, workspace, role, and member count.                                                                                 |
+| PATCH  | `/auth/me`                      | yes    | Update `name` and/or `avatarUrl`.                                                                                                |
+| POST   | `/auth/password`                | yes    | Change password; revokes active refresh tokens (204).                                                                            |
+| GET    | `/auth/invite/:token`           | no     | Inspect an invite: email, workspace, role, inviter.                                                                              |
+| POST   | `/auth/accept-invite`           | no     | Accept invite with token, name, password; start session (201). Password min 10 chars; email must not already have an account.    |
+| POST   | `/auth/website/handoff/preview` | no     | Inspect a website handoff `code` without consuming it. Rate limited to 10/minute.                                                |
+| POST   | `/auth/website/handoff`         | no     | Consume a website handoff `code` and start a CRM session (200). Rate limited to 10/minute.                                       |
+| POST   | `/auth/mfa/verify`              | no     | Exchange an MFA challenge plus the emailed 6-digit code (or legacy TOTP) for a session. Rate limited to 10/minute.               |
+| POST   | `/auth/mfa/email/request`       | yes    | Request an email code for `{purpose: "enable"                                                                                    | "disable"}`; returns `{sent, expiresIn}`. Rate limited to 5/minute. |
+| GET    | `/auth/mfa`                     | yes    | Whether MFA is enabled for the current user.                                                                                     |
+| POST   | `/auth/mfa/setup`               | yes    | Legacy TOTP setup: generate a pending secret and `otpauth://` URL. 409 if already enabled. Rate limited to 10/minute.            |
+| POST   | `/auth/mfa/enable`              | yes    | Enable MFA after verifying the emailed (or legacy TOTP) code. Clears the secret for email enrollment. Rate limited to 10/minute. |
+| POST   | `/auth/mfa/disable`             | yes    | Disable MFA after verifying the emailed (or legacy TOTP) code. Rate limited to 10/minute.                                        |
 
-When MFA is enabled, website handoff (and the dev-only `/auth/login`) returns
+When MFA is enabled, website handoff (and the dev-only `/auth/login`) emails a 6-digit code and returns
 `{ mfaRequired: true, challengeToken, expiresIn: 300 }` instead of a session. Complete it with
 `POST /auth/mfa/verify`. The challenge token is not an access token and cannot call protected routes.
+Email codes are HMAC-SHA256 hashed with the JWT secret, expire after 10 minutes, allow five attempts,
+and are single-use. Delivery goes through the website's `POST /api/studio/mfa-email` service endpoint
+(503 when the website has `EMAIL_ENABLED` off).
 
 ### Workspace, members, invites, audit
 

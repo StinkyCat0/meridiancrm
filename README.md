@@ -60,9 +60,30 @@ service actually pays for itself.
 - Team performance and workload: jobs scheduled/completed/canceled/no-show, revenue, margin,
   utilization, ratings, and today's capacity.
 - Operations dashboard, global search, keyboard-first command palette (`Cmd/Ctrl+K`), and audit log.
-- Email/password auth with rotating refresh cookies, invite-only team joins, and OWNER / ADMIN /
-  MEMBER roles enforced server-side.
+- Website-mediated staff login with one-time handoff, email-code MFA (six-box auto-verify; TOTP
+  codes remain accepted for compatibility), rotating refresh cookies, invite-only team joins, and
+  OWNER / ADMIN / MEMBER roles enforced server-side.
 - REST API with OpenAPI docs, consistent error envelopes, Zod validation, and rate limiting.
+
+## Live deployment and collaborators
+
+The live services are in this repository's `main` branch:
+
+| Piece             | Live value                                                                       |
+| ----------------- | -------------------------------------------------------------------------------- |
+| Public CRM        | `https://crm.meridianstudios.org` (Cloudflare Tunnel -> nginx)                   |
+| Web root          | `/usr/share/nginx/crm.meridianstudios.org`                                       |
+| API               | PM2 `meridian-crm`, `/home/ssourin/Projects/meridianCRM/apps/api/dist/server.js` |
+| Runtime env       | `DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env` (host only)         |
+| Database          | `file:/home/ssourin/meridian-crm-data/meridian.db` (host only)                   |
+| Identity provider | `https://meridianstudios.org` (website login + handoff)                          |
+
+Production secrets, the SQLite database, and logs are deliberately not in Git. A collaborator runs
+`npm run db:setup` for a local demo database and never points local work at the host paths above.
+The CRM repository is currently public under the proprietary license; `KevMarin1` has write
+collaboration. Branch protection requires the `Verify` and `Analyze (javascript-typescript)` checks
+and resolved conversations. Use a pull request for every change; do not commit `.env` or
+`crm.env`.
 
 ## Local semantics
 
@@ -186,6 +207,14 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the data model, write seria
 flow, and design decisions.
 
 ## Authentication
+
+Staff sign in at `https://meridianstudios.org/login`; the website hands a verified account with CRM
+access to `POST /api/v1/auth/website/handoff`. When MFA is enabled, the CRM emails a 6-digit code and
+returns a short-lived challenge token; `POST /api/v1/auth/mfa/verify` accepts that emailed code (or a
+legacy TOTP code). Codes are HMAC-hashed with the server secret, expire after 10 minutes, allow five
+attempts, and are cleared after use. Settings requests an emailed code for enable/disable via
+`POST /api/v1/auth/mfa/email/request`. Email delivery is performed by the website's service-token
+protected `POST /api/studio/mfa-email` endpoint.
 
 The API issues a 15-minute HS256 access JWT sent as `Authorization: Bearer <token>`. A rotating
 opaque refresh token is stored hashed in the database (one row per session) and delivered as an

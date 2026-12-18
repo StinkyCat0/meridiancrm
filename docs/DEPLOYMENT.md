@@ -34,7 +34,9 @@ install -d -m 755 /usr/share/nginx/crm.meridianstudios.org
 chmod 600 /home/ssourin/meridian-crm-data/crm.env
 ```
 
-Non-secret runtime values live in `deploy/pm2/crm.config.cjs` under `env_production`. The API loads
+Non-secret runtime values live in `deploy/pm2/crm.config.cjs` under `env_production`. Email MFA
+requires the website API to be running with `EMAIL_ENABLED=true` and the CRM's
+`WEBSITE_STUDIO_URL`/`WEBSITE_STUDIO_TOKEN` to reach `POST /api/studio/mfa-email`. The API loads
 the secret file through `DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env`; that variable,
 not an inline secret, is how the two files join. Never put secrets in the PM2 config or the
 repository. `ALLOW_PUBLIC_REGISTRATION=0` closes self-service signup, so the first owner must be

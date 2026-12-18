@@ -86,7 +86,7 @@ dependencies at critical severity and Dependabot keeps updates grouped.
 - **Payments are a ledger.** Meridian records receipts and adjustments; it is not a payment
   processor.
 - No email delivery for invites or password resets; invite links are copied manually.
-- No billing, SAML, MFA, or reporting exports yet. Website-token SSO is the only SSO path.
+- No billing, SAML, or reporting exports yet. MFA is email-code based (legacy TOTP codes remain accepted).
 - One workspace per account at a time.
 
 ## Next

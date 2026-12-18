@@ -14,6 +14,7 @@ export default defineConfig({
       ALLOW_PASSWORD_LOGIN: "1",
       WEBSITE_INTAKE_SECRET: "test-website-intake-secret-4f8a1c9e2b7d",
       WEBSITE_INTAKE_WORKSPACE_SLUG: "test-intake-workspace",
+      WEBSITE_STUDIO_TOKEN: "test-website-studio-token-0123456789abcdef",
     },
     // SQLite has a single writer; keep suites serial and deterministic.
     fileParallelism: false,

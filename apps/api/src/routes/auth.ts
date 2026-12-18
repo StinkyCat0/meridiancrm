@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   ERROR_CODES,
@@ -373,15 +374,19 @@ function slugBase(name: string): string {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
+    .replace(/^-/, "")
+    .replace(/-$/, "")
     .slice(0, 60);
   return slug || "workspace";
 }
 
-async function uniqueSlug(name: string): Promise<string> {
+export async function uniqueSlug(
+  name: string,
+  db: typeof prisma | Prisma.TransactionClient = prisma,
+): Promise<string> {
   let slug = slugBase(name);
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    const existing = await prisma.workspace.findUnique({
+    const existing = await db.workspace.findUnique({
       where: { slug },
       select: { id: true },
     });

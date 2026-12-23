@@ -13,14 +13,16 @@
 #   PM2_NAME           PM2 process name (default: meridian-crm)
 #   API_PORT           loopback API port (default: 4000)
 #   NGINX_CHECK_URL    local nginx check URL (default: http://[::1]/, matching cloudflared localhost)
+#   DEPLOY_RUN_TESTS   set to 1 to run the full test suite on the host (default: 0; PR CI is the test gate)
 #   ALLOW_NON_MAIN     set to 1 to deploy a non-main branch intentionally
 #
 # Safety properties:
 #   - refuses to deploy dirty tracked files or a non-main branch
 #   - verifies the production secret file is private before doing anything
 #   - serializes deploys with a lock so concurrent pulls cannot race
-#   - runs tests and typechecks before publishing, backs up the SQLite database
-#     (WAL-safe) before migrations, and checks API + nginx health after reload
+#   - runs typechecks and builds before publishing (host tests opt-in; PR CI is
+#     the test gate), backs up SQLite (WAL-safe), migrates with PM2 stopped, and
+#     checks API + nginx health after restart
 #   - never runs sudo, never edits nginx config, never binds a public port
 set -euo pipefail
 unset uid
@@ -137,10 +139,14 @@ restore_local_dist() {
   done
 }
 
-log "Running tests"
-if ! npm run test; then
-  restore_local_dist
-  die "tests failed; live services were not touched"
+if [ "${DEPLOY_RUN_TESTS:-0}" = "1" ]; then
+  log "Running tests"
+  if ! npm run test; then
+    restore_local_dist
+    die "tests failed; live services were not touched"
+  fi
+else
+  log "Skipping host tests (required PR CI Verify gate runs them; set DEPLOY_RUN_TESTS=1 to run locally)"
 fi
 log "Running typechecks"
 if ! npm run typecheck; then

@@ -98,8 +98,9 @@ After that, a clean `git pull` on `main` runs `scripts/deploy.sh` automatically.
 local-only: a fresh clone, including Kevin's, does not deploy until the hook is installed there.
 To deploy manually, run `npm run deploy`.
 
-The deploy script refuses dirty tracked files and non-main branches, runs tests and typechecks,
-builds API and web, verifies production env-file permissions, takes a WAL-safe SQLite backup before
+The deploy script refuses dirty tracked files and non-main branches, runs typechecks and the build
+(the required PR Verify CI job is the test gate; set `DEPLOY_RUN_TESTS=1` to run the full suite on
+the host), verifies production env-file permissions, takes a WAL-safe SQLite backup before
 migrations, publishes the web build to `/usr/share/nginx/crm.meridianstudios.org`, reloads PM2
 `meridian-crm`, and checks the loopback API health plus the local nginx entry asset. It never runs
 sudo or edits nginx configuration.

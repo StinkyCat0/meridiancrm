@@ -14,6 +14,8 @@
 #   API_PORT           loopback API port (default: 4000)
 #   NGINX_CHECK_URL    local nginx check URL (default: http://[::1]/, matching cloudflared localhost)
 #   DEPLOY_RUN_TESTS   set to 1 to run the full test suite on the host (default: 0; PR CI is the test gate)
+#   DEPLOY_APPROVE_MIGRATIONS  set to 1 only after manual review to apply pending Prisma migrations;
+#                      pending migrations otherwise abort before live changes
 #   ALLOW_NON_MAIN     set to 1 to deploy a non-main branch intentionally
 #
 # Safety properties:
@@ -21,8 +23,9 @@
 #   - verifies the production secret file is private before doing anything
 #   - serializes deploys with a lock so concurrent pulls cannot race
 #   - runs typechecks and builds before publishing (host tests opt-in; PR CI is
-#     the test gate), backs up SQLite (WAL-safe), migrates with PM2 stopped, and
-#     checks API + nginx health after restart
+#     the test gate), backs up SQLite (WAL-safe), stops PM2 around approved
+#     migrations, and checks API + nginx health after restart
+#   - pending Prisma migrations abort before live service, web files, or DB changes
 #   - never runs sudo, never edits nginx config, never binds a public port
 set -euo pipefail
 unset uid
@@ -86,6 +89,27 @@ fi
 
 exec 9>"$DEPLOY_LOCK"
 flock -n 9 || die "another deploy is already running"
+
+MIGRATIONS_PENDING=0
+set +e
+DB_PATH="$DB_PATH" PRISMA_SCHEMA="$ROOT/apps/api/prisma/schema.prisma" \
+  "$ROOT/scripts/check-pending-migrations.sh"
+MIGRATION_CHECK=$?
+set -e
+case "$MIGRATION_CHECK" in
+  0)
+    ;;
+  3)
+    if [ "${DEPLOY_APPROVE_MIGRATIONS:-0}" != "1" ]; then
+      die "pending Prisma migrations detected; live service, web files, and database were not changed. Review and apply them manually, or rerun with DEPLOY_APPROVE_MIGRATIONS=1 after approval"
+    fi
+    MIGRATIONS_PENDING=1
+    log "Pending Prisma migrations explicitly approved by DEPLOY_APPROVE_MIGRATIONS=1"
+    ;;
+  *)
+    die "could not determine Prisma migration status; live service, web files, and database were not changed"
+    ;;
+esac
 
 # Test/build processes must not inherit a production shell environment. The
 # PM2 config supplies production values on restart.
@@ -205,12 +229,16 @@ restart_previous_api() {
   fi
 }
 
-log "Applying Prisma migrations"
-if ! DATABASE_URL="file:$DB_PATH" "$ROOT/node_modules/.bin/prisma" migrate deploy \
-  --schema "$ROOT/apps/api/prisma/schema.prisma"; then
-  restore_local_dist
-  restart_previous_api
-  die "Prisma migration failed; previous API build restored"
+if [ "$MIGRATIONS_PENDING" = "1" ]; then
+  log "Applying approved Prisma migrations"
+  if ! DATABASE_URL="file:$DB_PATH" "$ROOT/node_modules/.bin/prisma" migrate deploy \
+    --schema "$ROOT/apps/api/prisma/schema.prisma"; then
+    restore_local_dist
+    restart_previous_api
+    die "Prisma migration failed; previous API build restored"
+  fi
+else
+  log "No pending Prisma migrations; migration step skipped"
 fi
 
 log "Starting PM2 process $PM2_NAME"

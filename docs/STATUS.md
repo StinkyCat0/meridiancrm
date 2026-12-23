@@ -1,6 +1,6 @@
 # Meridian CRM — Release Status
 
-**Version:** 0.2.0 (service-provider suite) · **Date:** 2026-11-11 · **Repository:** public,
+**Version:** 0.2.0 (service-provider suite) · **Date:** 2026-11-11 · **Repository:** private,
 proprietary [`StinkyCat0/meridiancrm`](https://github.com/StinkyCat0/meridiancrm)
 
 ## Running now

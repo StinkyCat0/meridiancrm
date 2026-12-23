@@ -1,7 +1,7 @@
 import { config } from "../config.js";
 
-/** Website Studio calls must fail fast; the BFF maps this budget to 502. */
-const STUDIO_TIMEOUT_MS = 5_000;
+/** Website Studio calls must be bounded; the BFF maps a timeout to 502. */
+const STUDIO_TIMEOUT_MS = 10_000;
 
 export type WebsiteStudioFailureReason =
   "unconfigured" | "unavailable" | "upstream";

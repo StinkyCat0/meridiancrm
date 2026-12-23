@@ -1,10 +1,11 @@
 # Deployment
 
 Current supported scope is **local development and a single machine**. The `deploy/` directory holds
-PM2 and nginx configuration for the same-host production setup described below. CI does not deploy;
-the production host can opt into pull-to-deploy with the local hook described below. The Docker and
-Compose files describe an alternative self-hosted run. Multi-instance and managed-database
-deployments are not supported yet (see the SQLite caveat).
+PM2 and nginx configuration for the same-host production setup described below. CI verifies `main`
+and a separate GitHub Actions deploy workflow updates production over restricted SSH after CI
+passes. Pending Prisma migrations fail closed before the live service, web files, or SQLite
+database are changed. The Docker and Compose files describe an alternative self-hosted run.
+Multi-instance and managed-database deployments are not supported yet (see the SQLite caveat).
 
 ## Local development
 
@@ -90,31 +91,71 @@ PM2 creates `/home/ssourin/meridian-crm-logs` mode 700 and writes `meridian-crm.
 `meridian-crm.error.log` there. The process binds `HOST=127.0.0.1`, so the health check above is the
 only direct route to the API.
 
-### Pull-to-deploy hook on the production host
+### GitHub Actions deploy and pull-to-deploy hook
 
 `scripts/deploy.sh` is the repeatable host deploy: it checks for a clean `main`, runs typechecks
-and builds API and web, backs up SQLite safely, applies Prisma migrations, publishes the web build
-while keeping old hashed assets and PWA workbox files, reloads PM2, and verifies both the loopback
-API health and the local nginx-served entry asset. Full tests are enforced by the required PR
-`Verify` CI job; set `DEPLOY_RUN_TESTS=1` to run them on the host too. It never edits nginx or uses
-sudo.
+and builds API and web, backs up SQLite safely, publishes the web build while keeping old hashed
+assets and PWA workbox files, reloads PM2, and verifies both the loopback API health and the local
+nginx-served entry asset. Full tests are enforced by the required PR `Verify` CI job; set
+`DEPLOY_RUN_TESTS=1` to run the full suite on the host too. It never edits nginx or uses sudo.
 
-Enable the local `post-merge` hook only on this production checkout:
+`.github/workflows/deploy.yml` runs after the `CI` workflow succeeds on a push to `main`, and can
+also be dispatched manually with a `reason`. It uses the `production` environment and deploys the
+exact commit SHA only after the SSH gateway verifies that SHA is `origin/main` on the production
+checkout. Required environment secrets:
+
+- `DEPLOY_HOST` — `ssh.pursueeudaimonia.org` (the existing Cloudflare Tunnel SSH route)
+- `DEPLOY_USER` — `ssourin`
+- `DEPLOY_SSH_KEY` — private key for the CRM deploy key only
+- `DEPLOY_KNOWN_HOSTS` — pinned host key line for `ssh.pursueeudaimonia.org`
+
+The host side uses `/home/ssourin/.ssh/meridian-deploy-gateway.sh meridiancrm`, installed from
+`deploy/ci/ssh-deploy-gateway.sh`, with this `authorized_keys` entry:
+
+```text
+restrict,command="/home/ssourin/.ssh/meridian-deploy-gateway.sh meridiancrm" ssh-ed25519 AAAA... github-actions-meridiancrm
+```
+
+The workflow pins cloudflared and its SHA-256 digest, connects through `cloudflared access ssh`,
+verifies the host key with `StrictHostKeyChecking=yes`, and sends only `deploy <sha>`. The
+forced-command gateway accepts no other command, rejects a SHA that is not current `origin/main`,
+disables local Git hooks during its fast-forward, and runs `scripts/deploy.sh`. It never uses
+`StrictHostKeyChecking=no` or `ssh-keyscan` and never exposes port 22 publicly.
+
+#### Pending migrations (fail closed)
+
+Before building or touching live files, `scripts/deploy.sh` runs
+`scripts/check-pending-migrations.sh`, which asks Prisma (read-only) for migration status. If any
+migration is pending, the deploy exits with an error before PM2 is stopped, web files are
+published, or the SQLite database is changed. The workflow remains failed until the migration is
+reviewed.
+
+After manual review, an operator can explicitly approve the migration on the host:
 
 ```bash
 cd /home/ssourin/Projects/meridianCRM
-scripts/install-deploy-hook.sh
+export DEPLOY_APPROVE_MIGRATIONS=1
+scripts/deploy.sh
+unset DEPLOY_APPROVE_MIGRATIONS
 ```
 
-Now a successful `git pull` on `main` deploys automatically when the tracked working tree is clean.
-A no-op pull does nothing, and another branch is skipped. The hook writes output to
-`/home/ssourin/meridian-crm-logs/deploy.log`. Disable it with
-`git config --local --unset meridian.autoDeploy`. Run a manual deploy with `npm run deploy`.
+Approval and migration are never passed through GitHub Actions automatically. The deploy takes a
+WAL-safe SQLite backup, stops `meridian-crm` around `prisma migrate deploy`, starts the new build,
+and restores the previous build/process if migration or health checks fail. The gateway unsets
+`DEPLOY_APPROVE_MIGRATIONS` before running CI deploys.
 
-This hook is deliberately local configuration, not committed behavior: Kevin's clone does not
-deploy when he pulls. For collaboration, clone both `meridian-website` and `meridiancrm`, work on a
-branch with the local demo database, and merge through a PR. Pull on this PC only after the change
-is merged to `main`.
+The legacy local `post-merge` hook is disabled on the production checkout while GitHub Actions is
+the deploy path so a pull cannot trigger a second deployment:
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+git config --local --unset core.hooksPath
+git config --local --unset meridian.autoDeploy
+```
+
+The hook remains available as an explicit manual fallback via `scripts/install-deploy-hook.sh`; do
+not enable it while Actions deploy is active. For collaboration, clone both `meridian-website` and
+`meridiancrm`, work on a branch with the local demo database, and merge through a PR.
 
 ### Install the nginx site
 

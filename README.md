@@ -85,6 +85,30 @@ collaboration. Branch protection requires the `Verify` and `Analyze (javascript-
 and resolved conversations. Use a pull request for every change; do not commit `.env` or
 `crm.env`.
 
+### Pull-to-deploy on the production PC
+
+The production checkout is `/home/ssourin/Projects/meridianCRM` on this host. Install the optional
+hook once on this PC:
+
+```bash
+scripts/install-deploy-hook.sh
+```
+
+After that, a clean `git pull` on `main` runs `scripts/deploy.sh` automatically. The hook is
+local-only: a fresh clone, including Kevin's, does not deploy until the hook is installed there.
+To deploy manually, run `npm run deploy`.
+
+The deploy script refuses dirty tracked files and non-main branches, runs tests and typechecks,
+builds API and web, verifies production env-file permissions, takes a WAL-safe SQLite backup before
+migrations, publishes the web build to `/usr/share/nginx/crm.meridianstudios.org`, reloads PM2
+`meridian-crm`, and checks the loopback API health plus the local nginx entry asset. It never runs
+sudo or edits nginx configuration.
+
+For collaboration, clone both `meridian-website` and `meridiancrm`, work on a branch, and use a
+local database (`npm install`, `npm run db:setup`, `npm run dev`). Production data and `crm.env`
+stay on this host. Merge reviewed changes to `main`, then pull on this PC to publish. The live web
+build comes from the same `main` commit; the deployed asset hash is checked after each deploy.
+
 ## Local semantics
 
 These boundaries are deliberate and visible in the UI:

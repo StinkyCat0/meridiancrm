@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
+import { Prisma } from "@prisma/client";
 import {
   ERROR_CODES,
   websiteAccountProvisionSchema,
@@ -22,6 +23,13 @@ function secretMatches(presented: string, expected: string): boolean {
   const expectedBuffer = Buffer.from(expected);
   if (presentedBuffer.length !== expectedBuffer.length) return false;
   return timingSafeEqual(presentedBuffer, expectedBuffer);
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === "P2002"
+  );
 }
 
 function splitName(name: string): { firstName: string; lastName: string } {
@@ -113,79 +121,87 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
         message: input.message,
       });
 
-      const deal = await prisma.$transaction(async (tx) => {
-        // Prisma cannot express case-insensitive equality on SQLite, so match
-        // the email column with COLLATE NOCASE to reuse existing CRM contacts.
-        const [match] = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT "id" FROM "Contact"
-          WHERE "workspaceId" = ${workspace.id}
-            AND "email" IS NOT NULL
-            AND "email" COLLATE NOCASE = ${email}
-          ORDER BY "createdAt" ASC
-          LIMIT 1
-        `;
-        let contact = match
-          ? await tx.contact.findUniqueOrThrow({ where: { id: match.id } })
-          : null;
+      const createIntakeDeal = () =>
+        prisma.$transaction(async (tx) => {
+          // LOWER(email) works on SQLite and Postgres and matches the partial
+          // expression unique index on (workspaceId, LOWER(email)).
+          const [match] = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT "id" FROM "Contact"
+            WHERE "workspaceId" = ${workspace.id}
+              AND "email" IS NOT NULL
+              AND LOWER("email") = ${email}
+            ORDER BY "createdAt" ASC, "id" ASC
+            LIMIT 1
+          `;
+          let contact = match
+            ? await tx.contact.findUniqueOrThrow({ where: { id: match.id } })
+            : null;
 
-        if (contact?.archived) {
-          contact = await tx.contact.update({
-            where: { id: contact.id },
-            data: { archived: false },
-          });
-        } else if (!contact) {
-          const { firstName, lastName } = splitName(input.name);
-          contact = await tx.contact.create({
+          if (contact?.archived) {
+            contact = await tx.contact.update({
+              where: { id: contact.id },
+              data: { archived: false },
+            });
+          } else if (!contact) {
+            const { firstName, lastName } = splitName(input.name);
+            contact = await tx.contact.create({
+              data: {
+                workspaceId: workspace.id,
+                firstName,
+                lastName,
+                email,
+                tags: "[]",
+              },
+            });
+          }
+
+          const created = await tx.deal.create({
             data: {
               workspaceId: workspace.id,
-              firstName,
-              lastName,
-              email,
-              tags: "[]",
+              pipelineId: pipeline.id,
+              stageId: stage.id,
+              title,
+              value: 0,
+              currency: workspace.currency,
+              contactId: contact.id,
+              description,
+              tags: '["website"]',
+              stageChangedAt: new Date(),
             },
           });
-        }
 
-        const created = await tx.deal.create({
-          data: {
-            workspaceId: workspace.id,
-            pipelineId: pipeline.id,
-            stageId: stage.id,
-            title,
-            value: 0,
-            currency: workspace.currency,
-            contactId: contact.id,
-            description,
-            tags: '["website"]',
-            stageChangedAt: new Date(),
-          },
+          await tx.stageHistory.create({
+            data: {
+              dealId: created.id,
+              stageId: stage.id,
+              fromStageId: null,
+              changedById: null,
+            },
+          });
+
+          await tx.communication.create({
+            data: {
+              workspaceId: workspace.id,
+              channel: "EMAIL",
+              direction: "INBOUND",
+              status: "RECEIVED",
+              intent: "GENERAL",
+              sentiment: "NEUTRAL",
+              subject: subject ?? null,
+              body: input.message,
+              contactId: contact.id,
+              provider: "website",
+            },
+          });
+
+          return created;
         });
 
-        await tx.stageHistory.create({
-          data: {
-            dealId: created.id,
-            stageId: stage.id,
-            fromStageId: null,
-            changedById: null,
-          },
-        });
-
-        await tx.communication.create({
-          data: {
-            workspaceId: workspace.id,
-            channel: "EMAIL",
-            direction: "INBOUND",
-            status: "RECEIVED",
-            intent: "GENERAL",
-            sentiment: "NEUTRAL",
-            subject: subject ?? null,
-            body: input.message,
-            contactId: contact.id,
-            provider: "website",
-          },
-        });
-
-        return created;
+      // Another writer can create the contact between our lookup and insert.
+      // Retry once so the lookup re-reads that contact instead of failing.
+      const deal = await createIntakeDeal().catch((error: unknown) => {
+        if (!isUniqueConstraintError(error)) throw error;
+        return createIntakeDeal();
       });
 
       const body: WebsiteIntakeResponse = { id: deal.id };

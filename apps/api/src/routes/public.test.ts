@@ -162,6 +162,92 @@ describe("POST /public/intake", () => {
     ).toBe(1);
   });
 
+  it("rejects a second contact with the same lower-case email in one workspace", async () => {
+    await prisma.contact.create({
+      data: {
+        workspaceId: account.workspaceId,
+        firstName: "Duplicate",
+        lastName: "Contact",
+        email: "Duplicate@Example.com",
+      },
+    });
+
+    await expect(
+      prisma.contact.create({
+        data: {
+          workspaceId: account.workspaceId,
+          firstName: "Another",
+          lastName: "Contact",
+          email: "duplicate@example.com",
+        },
+      }),
+    ).rejects.toMatchObject({ code: "P2002" });
+
+    expect(
+      await prisma.contact.count({
+        where: { workspaceId: account.workspaceId },
+      }),
+    ).toBe(1);
+  });
+
+  it("allows multiple contacts without an email", async () => {
+    await prisma.contact.create({
+      data: {
+        workspaceId: account.workspaceId,
+        firstName: "No",
+        lastName: "Email",
+        email: null,
+      },
+    });
+    await prisma.contact.create({
+      data: {
+        workspaceId: account.workspaceId,
+        firstName: "Also",
+        lastName: "No Email",
+        email: null,
+      },
+    });
+
+    expect(
+      await prisma.contact.count({
+        where: { workspaceId: account.workspaceId },
+      }),
+    ).toBe(2);
+  });
+
+  it("scopes contact email reuse to the intake workspace", async () => {
+    const otherWorkspace = await prisma.workspace.create({
+      data: { name: "Other Workspace", slug: "other-workspace" },
+    });
+    const otherContact = await prisma.contact.create({
+      data: {
+        workspaceId: otherWorkspace.id,
+        firstName: "Other",
+        lastName: "Tenant",
+        email: "visitor@EXAMPLE.com",
+      },
+    });
+
+    const response = await submit();
+    expect(response.statusCode).toBe(201);
+    const { id } = response.json() as { id: string };
+
+    const deal = await prisma.deal.findUniqueOrThrow({ where: { id } });
+    if (!deal.contactId) throw new Error("deal has no contact");
+    expect(deal.contactId).not.toBe(otherContact.id);
+
+    const contact = await prisma.contact.findUniqueOrThrow({
+      where: { id: deal.contactId },
+    });
+    expect(contact.workspaceId).toBe(account.workspaceId);
+    expect(contact.email).toBe(validPayload.email);
+    expect(
+      await prisma.contact.count({
+        where: { workspaceId: otherWorkspace.id },
+      }),
+    ).toBe(1);
+  });
+
   it("places the deal in the default pipeline's first open stage", async () => {
     const response = await submit();
     expect(response.statusCode).toBe(201);

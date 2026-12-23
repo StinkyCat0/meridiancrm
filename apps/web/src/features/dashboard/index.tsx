@@ -3,10 +3,8 @@ import {
   AlertTriangle,
   ArrowRight,
   Building2,
-  CalendarDays,
   Check,
   CircleDollarSign,
-  ClipboardList,
   Loader2,
   Mail,
   MessageSquare,
@@ -40,6 +38,7 @@ import {
   type DispatchBoard,
   type FinanceSummary,
   type IntelligenceSummary,
+  type Job,
   type OpsSummary,
   type Recommendation,
 } from "@meridian/api-client";
@@ -453,44 +452,112 @@ function SectionError({
   );
 }
 
-function ServiceKpis({
+function OpsStats({ ops, board }: { ops: OpsSummary; board: DispatchBoard }) {
+  const stats = [
+    { label: "Jobs today", value: ops.jobsToday, hint: "On the schedule" },
+    {
+      label: "In progress",
+      value: board.stats.inProgress,
+      hint: "On site now",
+    },
+    {
+      label: "Completed today",
+      value: ops.jobsTodayCompleted,
+      hint: "Visits closed",
+    },
+    {
+      label: "Unscheduled",
+      value: ops.jobsUnscheduled,
+      hint: "Need a time and owner",
+    },
+  ];
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {stats.map((stat) => (
+        <div
+          key={stat.label}
+          className="rounded-input border border-border bg-surface px-4 py-3.5"
+        >
+          <p className="label-micro">{stat.label}</p>
+          <p className="num mt-1.5 text-3xl font-light text-fg">{stat.value}</p>
+          <p className="mt-1 text-xs text-muted">{stat.hint}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function AttentionCard({
   ops,
-  finance,
   board,
 }: {
   ops: OpsSummary;
-  finance: FinanceSummary;
   board: DispatchBoard;
 }) {
+  const items = new Map<string, { job: Job; reason: string }>();
+  for (const job of board.unassigned) {
+    items.set(job.id, {
+      job,
+      reason: job.scheduledStart
+        ? "Assign an owner"
+        : "Assign an owner and book a time",
+    });
+  }
+  for (const job of ops.today) {
+    if (job.status === "UNSCHEDULED" && job.assignee && !items.has(job.id)) {
+      items.set(job.id, { job, reason: "Book a time" });
+    }
+  }
+  const attention = [...items.values()].slice(0, 6);
+
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-      <StatCard
-        label="Jobs today"
-        value={ops.jobsToday}
-        hint={`${ops.jobsTodayCompleted} complete · ${board.stats.inProgress} in progress`}
-        icon={<CalendarDays aria-hidden="true" />}
-      />
-      <StatCard
-        label="Unassigned"
-        value={board.stats.unassigned}
-        hint={`${ops.jobsUnscheduled} unscheduled`}
-        icon={<Wrench aria-hidden="true" />}
-      />
-      <StatCard
-        label="Collected"
-        value={formatMoney(finance.collected, finance.currency)}
-        hint={`${finance.paymentCount} ${
-          finance.paymentCount === 1 ? "payment" : "payments"
-        } recorded`}
-        icon={<Wallet aria-hidden="true" />}
-      />
-      <StatCard
-        label="Receivables"
-        value={formatMoney(finance.outstanding, finance.currency)}
-        hint={`${formatMoney(finance.overdueAmount, finance.currency)} overdue`}
-        icon={<ClipboardList aria-hidden="true" />}
-      />
-    </div>
+    <Card className="min-w-0">
+      <CardHeader className="pb-3">
+        <div>
+          <CardTitle>Needs attention</CardTitle>
+          <CardDescription className="mt-1">
+            {attention.length === 0
+              ? "Scheduling is clear for today."
+              : "Waiting on an owner or a booked time."}
+          </CardDescription>
+        </div>
+        {attention.length > 0 ? (
+          <Badge tone="danger">{attention.length} waiting</Badge>
+        ) : null}
+      </CardHeader>
+      <CardContent className="p-0">
+        {attention.length === 0 ? (
+          <p className="border-t border-border px-5 py-6 text-sm text-muted">
+            Nothing urgent — keep confirming tomorrow&apos;s visits.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border border-t border-border">
+            {attention.map(({ job, reason }) => (
+              <li key={job.id}>
+                <Link
+                  to={`/app/schedule?job=${encodeURIComponent(job.id)}`}
+                  className="flex items-start justify-between gap-3 px-5 py-3.5 transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm text-fg">{job.title}</p>
+                    <p className="mt-0.5 truncate text-xs text-muted">
+                      {job.customer.name} · {reason}
+                    </p>
+                  </div>
+                  {job.priority === "URGENT" || job.priority === "HIGH" ? (
+                    <Badge
+                      tone={job.priority === "URGENT" ? "danger" : "warning"}
+                    >
+                      {job.priority === "URGENT" ? "Urgent" : "High"}
+                    </Badge>
+                  ) : null}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -1100,7 +1167,7 @@ export default function DashboardPage() {
                 onRetry={retryServiceMetrics}
               />
             ) : ops && finance && board ? (
-              <ServiceKpis ops={ops} finance={finance} board={board} />
+              <OpsStats ops={ops} board={board} />
             ) : null}
           </section>
 
@@ -1119,8 +1186,24 @@ export default function DashboardPage() {
               ) : null}
             </div>
             <div className="min-w-0 lg:col-span-2">
-              {intelligenceQuery.isPending ? (
+              {dispatchQuery.isPending ? (
                 <Skeleton className="h-96" />
+              ) : dispatchQuery.isError ? (
+                <SectionError
+                  title="Attention queue unavailable"
+                  error={dispatchQuery.error}
+                  onRetry={() => void dispatchQuery.refetch()}
+                />
+              ) : ops && board ? (
+                <AttentionCard ops={ops} board={board} />
+              ) : null}
+            </div>
+          </div>
+
+          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+            <div className="min-w-0">
+              {intelligenceQuery.isPending ? (
+                <Skeleton className="h-80" />
               ) : intelligenceQuery.isError ? (
                 <SectionError
                   title="AI priorities unavailable"
@@ -1134,25 +1217,9 @@ export default function DashboardPage() {
                 />
               ) : null}
             </div>
-          </div>
-
-          <div className="grid min-w-0 gap-4 lg:grid-cols-5">
-            <div className="min-w-0 lg:col-span-3">
-              {financeQuery.isPending ? (
-                <Skeleton className="h-80" />
-              ) : financeQuery.isError ? (
-                <SectionError
-                  title="Finance chart unavailable"
-                  error={financeQuery.error}
-                  onRetry={() => void financeQuery.refetch()}
-                />
-              ) : finance ? (
-                <FinanceRevenueCard summary={finance} />
-              ) : null}
-            </div>
-            <div className="min-w-0 lg:col-span-2">
+            <div className="min-w-0">
               {communicationsQuery.isPending ? (
-                <Skeleton className="h-64" />
+                <Skeleton className="h-80" />
               ) : communicationsQuery.isError ? (
                 <SectionError
                   title="Communications unavailable"
@@ -1163,6 +1230,20 @@ export default function DashboardPage() {
                 <FollowUpsCard stats={communicationStats} />
               ) : null}
             </div>
+          </div>
+
+          <div className="min-w-0">
+            {financeQuery.isPending ? (
+              <Skeleton className="h-80" />
+            ) : financeQuery.isError ? (
+              <SectionError
+                title="Finance chart unavailable"
+                error={financeQuery.error}
+                onRetry={() => void financeQuery.refetch()}
+              />
+            ) : finance ? (
+              <FinanceRevenueCard summary={finance} />
+            ) : null}
           </div>
         </>
       )}

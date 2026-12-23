@@ -29,6 +29,7 @@ const RevenuePage = lazy(() => import("./features/revenue"));
 const AutomationsPage = lazy(() => import("./features/automations"));
 const IntelligencePage = lazy(() => import("./features/intelligence"));
 const TeamPage = lazy(() => import("./features/team"));
+const WalkthroughPage = lazy(() => import("./features/walkthrough"));
 const StudioPage = lazy(() => import("./features/studio"));
 const StudioOverviewPage = lazy(() => import("./features/studio/Overview"));
 const StudioAccountsPage = lazy(() => import("./features/studio/Accounts"));
@@ -224,6 +225,14 @@ export default function App() {
                 element={
                   <LazyRoute>
                     <TeamPage />
+                  </LazyRoute>
+                }
+              />
+              <Route
+                path="walkthrough"
+                element={
+                  <LazyRoute>
+                    <WalkthroughPage />
                   </LazyRoute>
                 }
               />

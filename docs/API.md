@@ -65,6 +65,14 @@ Email codes are HMAC-SHA256 hashed with the JWT secret, expire after 10 minutes,
 and are single-use. Delivery goes through the website's `POST /api/studio/mfa-email` service endpoint
 (503 when the website has `EMAIL_ENABLED` off).
 
+Password reset uses `POST /auth/forgot-password` (generic response for known and unknown emails, rate
+limited to 5 per 15 minutes) and `POST /auth/reset-password` (single-use token, 204, rate limited to
+10 per 15 minutes). Reset tokens are random 256-bit values stored SHA-256 hashed, expire after 30
+minutes, and resetting a password revokes active refresh tokens. Direct CRM password login stays
+disabled in production unless `ALLOW_PASSWORD_LOGIN=1`. Transactional email defaults to a safe `log`
+transport that records only recipient, subject and tag metadata; set `EMAIL_PROVIDER=http`,
+`EMAIL_API_URL`, `EMAIL_API_KEY` and `EMAIL_FROM` to deliver invite and reset email.
+
 ### Workspace, members, invites, audit
 
 | Method | Path                     | Role   | Purpose                                                                                                                              |
@@ -75,9 +83,12 @@ and are single-use. Delivery goes through the website's `POST /api/studio/mfa-em
 | PATCH  | `/workspace/members/:id` | admin  | Change role to `ADMIN` or `MEMBER`; owners can only be changed by owners.                                                            |
 | DELETE | `/workspace/members/:id` | admin  | Remove a member (204); cannot remove yourself or the last owner.                                                                     |
 | GET    | `/workspace/invites`     | admin  | Pending and past invites.                                                                                                            |
-| POST   | `/workspace/invites`     | admin  | Invite by email (201); returns `{ invite, token, inviteUrl }`. Token is shown once; 7-day expiry, single use.                        |
+| POST   | `/workspace/invites`     | admin  | Invite by email (201); returns `{ invite, token, inviteUrl, emailSent }`. Token is shown once; 7-day expiry, single use.             |
 | DELETE | `/workspace/invites/:id` | admin  | Revoke an invite (204).                                                                                                              |
 | GET    | `/workspace/audit`       | admin  | Paginated audit entries, newest first; `q` matches action/entity.                                                                    |
+
+Creating an invite also emails the invite link through the configured transactional email transport.
+`emailSent` reports whether the transport accepted it; `inviteUrl` remains for manual copy.
 
 ### Customers (companies)
 

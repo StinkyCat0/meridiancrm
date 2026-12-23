@@ -61,6 +61,39 @@ function resolveJwtSecret(): string {
   return randomBytes(48).toString("base64url");
 }
 
+function resolveEmailProvider(): "log" | "http" {
+  const raw = (process.env.EMAIL_PROVIDER ?? "").trim().toLowerCase();
+  if (raw === "http") return "http";
+  if (raw && raw !== "log") {
+    console.warn("[config] Unknown EMAIL_PROVIDER; using the log transport.");
+  }
+  return "log";
+}
+
+function resolveEmailApiUrl(): string {
+  const candidate = (process.env.EMAIL_API_URL ?? "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (!candidate) return "";
+  try {
+    const url = new URL(candidate);
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      url.username ||
+      url.password
+    ) {
+      console.warn(
+        "[config] Ignoring EMAIL_API_URL; it must be an http(s) URL without credentials.",
+      );
+      return "";
+    }
+    return candidate;
+  } catch {
+    console.warn("[config] Ignoring EMAIL_API_URL; it is not a valid URL.");
+    return "";
+  }
+}
+
 function resolveIntakeSecret(): string {
   const candidate = (process.env.WEBSITE_INTAKE_SECRET ?? "").trim();
   const weak =
@@ -123,6 +156,18 @@ export const config = {
    */
   passwordLoginEnabled: process.env.ALLOW_PASSWORD_LOGIN === "1",
   webAppUrl: process.env.WEB_APP_URL ?? "http://localhost:5173",
+  /**
+   * Transactional email provider. "log" (default) records routing metadata
+   * only and sends nothing; "http" posts JSON to EMAIL_API_URL with an
+   * optional bearer EMAIL_API_KEY. Credentials and message bodies are never
+   * logged.
+   */
+  emailProvider: resolveEmailProvider(),
+  emailFrom: (
+    process.env.EMAIL_FROM ?? "Meridian CRM <no-reply@meridianstudios.org>"
+  ).trim(),
+  emailApiUrl: resolveEmailApiUrl(),
+  emailApiKey: (process.env.EMAIL_API_KEY ?? "").trim(),
   websiteIntakeSecret: resolveIntakeSecret(),
   websiteIntakeWorkspaceSlug:
     process.env.WEBSITE_INTAKE_WORKSPACE_SLUG ?? "meridian-studio",

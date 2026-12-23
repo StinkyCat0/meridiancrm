@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { prisma } from "../lib/db.js";
+import { config } from "../config.js";
 import {
   authHeaders,
   createTestApp,
@@ -97,6 +98,29 @@ describe("registration and identity", () => {
     });
     expect(weak.statusCode).toBe(400);
     expect(weak.json().error.code).toBe("VALIDATION_ERROR");
+  });
+
+  it("rejects registration when public registration is disabled", async () => {
+    const mutable = config as { allowPublicRegistration: boolean };
+    const previous = mutable.allowPublicRegistration;
+    mutable.allowPublicRegistration = false;
+    try {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/register",
+        payload: {
+          name: "Closed Signup",
+          email: "closed-signup@example.com",
+          password: "Meridian1234",
+          workspaceName: "Closed Studio",
+        },
+      });
+
+      expect(response.statusCode).toBe(403);
+      expect(await prisma.user.count()).toBe(0);
+    } finally {
+      mutable.allowPublicRegistration = previous;
+    }
   });
 });
 

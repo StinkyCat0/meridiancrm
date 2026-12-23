@@ -20,6 +20,39 @@ export const loginSchema = z.object({
   password: z.string().min(1).max(200),
 });
 
+export const mfaChallengeSchema = z.object({
+  mfaRequired: z.literal(true),
+  challengeToken: z.string().min(20).max(4000),
+  expiresIn: z.number(),
+});
+export type MfaChallenge = z.infer<typeof mfaChallengeSchema>;
+
+export const mfaVerifySchema = z.object({
+  challengeToken: z.string().min(20).max(4000),
+  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+export type MfaVerifyInput = z.infer<typeof mfaVerifySchema>;
+
+export const mfaCodeSchema = z.object({
+  code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+export type MfaCodeInput = z.infer<typeof mfaCodeSchema>;
+
+export const mfaEmailRequestSchema = z.object({
+  purpose: z.enum(["enable", "disable"]),
+});
+export type MfaEmailRequestInput = z.infer<typeof mfaEmailRequestSchema>;
+
+export interface MfaEmailSent {
+  sent: true;
+  expiresIn: number;
+}
+
+export const websiteExchangeSchema = z.object({
+  token: z.string().min(20).max(4000),
+});
+export type WebsiteExchange = z.infer<typeof websiteExchangeSchema>;
+
 export const acceptInviteSchema = z.object({
   token: z.string().min(20).max(500),
   name: z.string().trim().min(2).max(80).optional(),
@@ -52,6 +85,15 @@ export interface AuthSession {
   user: PublicUser;
   workspace: WorkspaceSummary;
   role: (typeof ROLES)[number];
+}
+
+export interface MfaStatus {
+  enabled: boolean;
+}
+
+export interface MfaSetup {
+  secret: string;
+  otpauthUrl: string;
 }
 
 export interface MeResponse {

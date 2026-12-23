@@ -1,5 +1,13 @@
-import "dotenv/config";
+import dotenv from "dotenv";
 import { randomBytes } from "node:crypto";
+
+// In production the selected env file is authoritative: an interactive shell
+// may still export NODE_ENV=production or a stale JWT_SECRET, and those values
+// must not override the deployment file. In dev/test, process env wins.
+dotenv.config({
+  path: process.env.DOTENV_CONFIG_PATH || ".env",
+  override: process.env.NODE_ENV === "production",
+});
 
 const int = (value: string | undefined, fallback: number): number => {
   const parsed = Number.parseInt(value ?? "", 10);
@@ -52,14 +60,41 @@ function resolveJwtSecret(): string {
   return randomBytes(48).toString("base64url");
 }
 
+function resolveIntakeSecret(): string {
+  const candidate = (process.env.WEBSITE_INTAKE_SECRET ?? "").trim();
+  const weak =
+    candidate.length < 32 ||
+    WEAK_SECRET_MARKERS.some((marker) =>
+      candidate.toLowerCase().includes(marker),
+    );
+
+  if (!weak) return candidate;
+
+  if (isProduction) {
+    throw new Error(
+      "WEBSITE_INTAKE_SECRET must be set to a random value of at least 32 characters (openssl rand -base64 48)",
+    );
+  }
+  if (candidate) {
+    console.warn(
+      "[config] Ignoring weak WEBSITE_INTAKE_SECRET; website intake is disabled.",
+    );
+  }
+  return "";
+}
+
 export const config = {
   env: process.env.NODE_ENV ?? "development",
   isProduction,
   port: int(process.env.PORT, 4000),
-  host: process.env.HOST ?? "0.0.0.0",
+  host: process.env.HOST ?? (isProduction ? "0.0.0.0" : "127.0.0.1"),
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   databaseUrl: process.env.DATABASE_URL ?? "file:./dev.db",
   jwtSecret: resolveJwtSecret(),
+  /** Key material for encrypting TOTP secrets; falls back to jwtSecret. */
+  mfaEncryptionKey: (process.env.MFA_ENCRYPTION_KEY ?? "").trim(),
+  /** Shared secret with the Meridian website; empty disables website SSO. */
+  websiteJwtSecret: (process.env.WEBSITE_JWT_SECRET ?? "").trim(),
   jwtIssuer: "meridian-crm",
   accessTokenTtl: int(process.env.ACCESS_TOKEN_TTL, 900),
   refreshTokenTtl: int(process.env.REFRESH_TOKEN_TTL, 60 * 60 * 24 * 30),
@@ -76,5 +111,33 @@ export const config = {
   webDistPath: process.env.WEB_DIST_PATH ?? "../web/dist",
   refreshCookieName: "meridian_refresh",
   seedDemo: process.env.SEED_DEMO !== "0",
+  /** Defaults to disabled in production; set ALLOW_PUBLIC_REGISTRATION=1 to open signup. */
+  allowPublicRegistration:
+    process.env.ALLOW_PUBLIC_REGISTRATION !== undefined
+      ? process.env.ALLOW_PUBLIC_REGISTRATION === "1"
+      : !isProduction,
+  /**
+   * Direct CRM email/password login is disabled unless explicitly enabled.
+   * Production and demo staff enter through the website handoff only.
+   */
+  passwordLoginEnabled: process.env.ALLOW_PASSWORD_LOGIN === "1",
   webAppUrl: process.env.WEB_APP_URL ?? "http://localhost:5173",
+  websiteIntakeSecret: resolveIntakeSecret(),
+  websiteIntakeWorkspaceSlug:
+    process.env.WEBSITE_INTAKE_WORKSPACE_SLUG ?? "meridian-studio",
+  /** Website origin used by the Studio BFF and login handoff; empty disables both. */
+  websiteStudioUrl: (process.env.WEBSITE_STUDIO_URL ?? "")
+    .trim()
+    .replace(/\/+$/, ""),
+  /** Service token shared with the website; shorter values are treated as unconfigured. */
+  websiteStudioToken: (() => {
+    const candidate = (process.env.WEBSITE_STUDIO_TOKEN ?? "").trim();
+    return candidate.length >= 32 ? candidate : "";
+  })(),
+  /** Public website origin used for "open website" links. */
+  websitePublicUrl: (
+    process.env.WEBSITE_PUBLIC_URL ?? "https://meridianstudios.org"
+  )
+    .trim()
+    .replace(/\/+$/, ""),
 } as const;

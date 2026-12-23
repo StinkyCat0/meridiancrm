@@ -1,12 +1,19 @@
 import { randomBytes } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   ERROR_CODES,
   acceptInviteSchema,
   changePasswordSchema,
   loginSchema,
+  mfaCodeSchema,
+  mfaEmailRequestSchema,
+  mfaVerifySchema,
   registerSchema,
   updateProfileSchema,
+  websiteExchangeSchema,
+  websiteHandoffPreviewSchema,
+  websiteHandoffSchema,
   type AuthSession,
   type MeResponse,
   type PublicUser,
@@ -30,11 +37,37 @@ import {
   AppError,
   badRequest,
   conflict,
+  forbidden,
   notFound,
   parseOrThrow,
   unauthorized,
 } from "../lib/http.js";
 import { prisma } from "../lib/db.js";
+import {
+  MFA_CHALLENGE_TTL_SECONDS,
+  MFA_EMAIL_CODE_TTL_SECONDS,
+  MFA_EMAIL_MAX_ATTEMPTS,
+  createMfaChallenge,
+  decryptSecret,
+  encryptSecret,
+  generateEmailMfaCode,
+  generateSecret,
+  hashEmailMfaCode,
+  otpauthUrl,
+  verifyEmailMfaCode,
+  verifyMfaChallenge,
+  verifyTotp,
+} from "../lib/mfa.js";
+import {
+  WebsiteSsoError,
+  verifyWebsiteToken,
+  type WebsiteTokenClaims,
+} from "../lib/website-sso.js";
+import {
+  WebsiteStudioError,
+  studioConfigured,
+  websiteStudioRequest,
+} from "../lib/website-studio.js";
 
 type UserRecord = {
   id: string;
@@ -56,7 +89,7 @@ type WorkspaceRecord = {
   createdAt: Date;
 };
 
-const STAGE_SEEDS = [
+export const STAGE_SEEDS = [
   {
     name: "Discovery",
     order: 0,
@@ -127,6 +160,206 @@ function userAgentOf(request: FastifyRequest): string | undefined {
   return typeof agent === "string" ? agent : undefined;
 }
 
+/**
+ * Resolves a website identity email to a CRM user and its earliest membership.
+ * The same 401 is returned for unknown users and unlinked users so account
+ * linkage is not disclosed.
+ */
+async function resolveCrmIdentity(email: string) {
+  const user = await prisma.user.findUnique({
+    where: { email: email.trim().toLowerCase() },
+    include: {
+      memberships: {
+        include: { workspace: true },
+        orderBy: { createdAt: "asc" },
+        take: 1,
+      },
+    },
+  });
+  const membership = user?.memberships[0];
+  if (!user || !membership) {
+    throw unauthorized("This website account is not linked to a CRM workspace");
+  }
+  return { user, membership };
+}
+
+/**
+ * Website Studio failures: unconfigured is 503, an invalid/expired code keeps
+ * its client status, and everything else is a bad gateway.
+ */
+function handoffFailure(error: unknown): never {
+  if (error instanceof WebsiteStudioError) {
+    if (error.reason === "unconfigured") {
+      throw new AppError(
+        503,
+        ERROR_CODES.SERVICE_UNAVAILABLE,
+        "Website handoff is not configured",
+      );
+    }
+    if (error.status === 401 || error.status === 404) {
+      throw unauthorized("This website handoff code is invalid or expired");
+    }
+    if (error.status === 410) {
+      throw new AppError(
+        410,
+        ERROR_CODES.NOT_FOUND,
+        "This website handoff code has expired",
+      );
+    }
+    if (error.status === 403) {
+      throw forbidden("This website account is not allowed to use the CRM");
+    }
+    throw new AppError(
+      502,
+      "BAD_GATEWAY",
+      "The website handoff service is unavailable",
+    );
+  }
+  throw error;
+}
+
+type EmailCodeFields = {
+  id: string;
+  mfaEmailCodeHash: string | null;
+  mfaEmailCodeExpiresAt: Date | null;
+  mfaEmailCodeAttempts: number;
+};
+
+const CLEAR_EMAIL_CODE = {
+  mfaEmailCodeHash: null,
+  mfaEmailCodeExpiresAt: null,
+  mfaEmailCodeAttempts: 0,
+} as const;
+
+/**
+ * Generates a fresh email MFA code, stores only its HMAC hash with a
+ * 10-minute expiry, and delivers it through the website Studio service. When
+ * Studio is not configured (test/dev) the code is stored but not sent.
+ * Delivery failures clear the stored code and surface a generic 502.
+ */
+async function storeAndSendEmailMfaCode(user: {
+  id: string;
+  email: string;
+  name: string;
+}): Promise<void> {
+  const code = generateEmailMfaCode();
+  const expiresAt = new Date(Date.now() + MFA_EMAIL_CODE_TTL_SECONDS * 1000);
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      mfaEmailCodeHash: hashEmailMfaCode(code),
+      mfaEmailCodeExpiresAt: expiresAt,
+      mfaEmailCodeAttempts: 0,
+    },
+  });
+
+  if (!studioConfigured()) return;
+
+  try {
+    await websiteStudioRequest("/mfa-email", {
+      method: "POST",
+      body: {
+        to: user.email,
+        name: user.name,
+        code,
+        expiresInMinutes: MFA_EMAIL_CODE_TTL_SECONDS / 60,
+      },
+    });
+  } catch {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...CLEAR_EMAIL_CODE },
+    });
+    throw new AppError(502, "BAD_GATEWAY", "Could not send verification code");
+  }
+}
+
+async function sendEmailMfaChallenge(user: {
+  id: string;
+  email: string;
+  name: string;
+}) {
+  await storeAndSendEmailMfaCode(user);
+  return {
+    mfaRequired: true as const,
+    challengeToken: await createMfaChallenge(user.id),
+    expiresIn: MFA_CHALLENGE_TTL_SECONDS,
+  };
+}
+
+/**
+ * Checks a submitted code against the stored email code, enforcing expiry and
+ * the attempt cap. Clears the code on expiry, lockout, or success so a code is
+ * single-use. Returns true on a match.
+ */
+async function verifyStoredEmailCode(
+  user: EmailCodeFields,
+  code: string,
+): Promise<boolean> {
+  if (!user.mfaEmailCodeHash) return false;
+
+  if (
+    !user.mfaEmailCodeExpiresAt ||
+    user.mfaEmailCodeExpiresAt.getTime() <= Date.now()
+  ) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...CLEAR_EMAIL_CODE },
+    });
+    return false;
+  }
+
+  if (user.mfaEmailCodeAttempts >= MFA_EMAIL_MAX_ATTEMPTS) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...CLEAR_EMAIL_CODE },
+    });
+    return false;
+  }
+
+  if (!verifyEmailMfaCode(code, user.mfaEmailCodeHash)) {
+    const attempts = user.mfaEmailCodeAttempts + 1;
+    await prisma.user.update({
+      where: { id: user.id },
+      data:
+        attempts >= MFA_EMAIL_MAX_ATTEMPTS
+          ? { ...CLEAR_EMAIL_CODE }
+          : { mfaEmailCodeAttempts: attempts },
+    });
+    return false;
+  }
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { ...CLEAR_EMAIL_CODE },
+  });
+  return true;
+}
+
+/** Accepts a current email code or, for compatibility, a TOTP code. */
+async function verifyMfaCode(
+  user: EmailCodeFields & { mfaSecret: string | null },
+  code: string,
+): Promise<boolean> {
+  if (await verifyStoredEmailCode(user, code)) return true;
+
+  if (!user.mfaSecret) return false;
+  let codeOk = false;
+  try {
+    codeOk = verifyTotp(decryptSecret(user.mfaSecret), code);
+  } catch {
+    codeOk = false;
+  }
+  if (codeOk && (user.mfaEmailCodeHash || user.mfaEmailCodeAttempts > 0)) {
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { ...CLEAR_EMAIL_CODE },
+    });
+  }
+  return codeOk;
+}
+
 let dummyPasswordHash: Promise<string> | null = null;
 
 /** Fixed hash verified on unknown emails so login latency does not reveal account existence. */
@@ -141,15 +374,19 @@ function slugBase(name: string): string {
     .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
+    .replace(/^-/, "")
+    .replace(/-$/, "")
     .slice(0, 60);
   return slug || "workspace";
 }
 
-async function uniqueSlug(name: string): Promise<string> {
+export async function uniqueSlug(
+  name: string,
+  db: typeof prisma | Prisma.TransactionClient = prisma,
+): Promise<string> {
   let slug = slugBase(name);
   for (let attempt = 0; attempt < 10; attempt += 1) {
-    const existing = await prisma.workspace.findUnique({
+    const existing = await db.workspace.findUnique({
       where: { slug },
       select: { id: true },
     });
@@ -170,6 +407,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (request, reply) => {
+      if (!config.allowPublicRegistration) {
+        throw forbidden("Public registration is disabled");
+      }
       const body = parseOrThrow(registerSchema, request.body);
       const email = body.email.trim().toLowerCase();
 
@@ -239,6 +479,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       },
     },
     async (request, reply) => {
+      if (!config.passwordLoginEnabled) {
+        throw notFound("Password login");
+      }
+
       const body = parseOrThrow(loginSchema, request.body);
       const email = body.email.trim().toLowerCase();
 
@@ -260,6 +504,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       if (!membership)
         throw unauthorized("This account is not attached to a workspace");
 
+      if (user.mfaEnabled) {
+        return reply.status(200).send(await sendEmailMfaChallenge(user));
+      }
+
       const role = membership.role as Role;
       const tokens = await createSession(
         user,
@@ -272,6 +520,450 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       return reply
         .status(200)
         .send(sessionBody(tokens, user, membership.workspace, role));
+    },
+  );
+
+  app.post(
+    "/auth/mfa/verify",
+    {
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Complete an MFA challenge and start a session",
+      },
+    },
+    async (request, reply) => {
+      const body = parseOrThrow(mfaVerifySchema, request.body);
+      const userId = await verifyMfaChallenge(body.challengeToken);
+
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: {
+          memberships: {
+            include: { workspace: true },
+            orderBy: { createdAt: "asc" },
+            take: 1,
+          },
+        },
+      });
+      if (!user)
+        throw unauthorized("This verification challenge is invalid or expired");
+      const membership = user.memberships[0];
+      if (!membership)
+        throw forbidden("This account is not attached to a workspace");
+      if (!user.mfaEnabled)
+        throw unauthorized("This verification challenge is invalid or expired");
+
+      const codeOk = await verifyMfaCode(user, body.code);
+      if (!codeOk) throw unauthorized("Invalid verification code");
+
+      const role = membership.role as Role;
+      const tokens = await createSession(
+        user,
+        membership.workspaceId,
+        role,
+        userAgentOf(request),
+      );
+      setRefreshCookie(reply, tokens.refreshToken);
+
+      await audit({
+        workspaceId: membership.workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_verified",
+        entityType: "user",
+        entityId: user.id,
+      });
+
+      return reply
+        .status(200)
+        .send(sessionBody(tokens, user, membership.workspace, role));
+    },
+  );
+
+  app.get(
+    "/auth/mfa",
+    {
+      preHandler: authenticate,
+      schema: {
+        tags: ["auth"],
+        summary: "Whether MFA is enabled for the current user",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const user = await prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: { mfaEnabled: true },
+      });
+      if (!user) throw unauthorized();
+      return reply.status(200).send({ enabled: user.mfaEnabled });
+    },
+  );
+
+  app.post(
+    "/auth/mfa/setup",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Generate a pending TOTP secret and provisioning URI",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user) throw unauthorized();
+      if (user.mfaEnabled) throw conflict("MFA is already enabled");
+
+      const secret = generateSecret();
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          mfaSecret: encryptSecret(secret),
+          mfaEnabled: false,
+          mfaEnabledAt: null,
+        },
+      });
+
+      await audit({
+        workspaceId: auth.workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_setup",
+        entityType: "user",
+        entityId: user.id,
+      });
+
+      return reply.status(200).send({
+        secret,
+        otpauthUrl: otpauthUrl(user.email, secret),
+      });
+    },
+  );
+
+  app.post(
+    "/auth/mfa/email/request",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 5, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Email a verification code to enable or disable MFA",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const body = parseOrThrow(mfaEmailRequestSchema, request.body);
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user) throw unauthorized();
+      if (body.purpose === "enable" && user.mfaEnabled) {
+        throw conflict("MFA is already enabled");
+      }
+      if (body.purpose === "disable" && !user.mfaEnabled) {
+        throw conflict("MFA is not enabled");
+      }
+      if (!studioConfigured()) {
+        throw new AppError(
+          503,
+          ERROR_CODES.SERVICE_UNAVAILABLE,
+          "Email verification is not configured",
+        );
+      }
+
+      await storeAndSendEmailMfaCode(user);
+      return reply.status(200).send({
+        sent: true as const,
+        expiresIn: MFA_EMAIL_CODE_TTL_SECONDS,
+      });
+    },
+  );
+
+  app.post(
+    "/auth/mfa/enable",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Confirm the pending secret with a TOTP code",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const body = parseOrThrow(mfaCodeSchema, request.body);
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user) throw unauthorized();
+      if (user.mfaEnabled) throw conflict("MFA is already enabled");
+
+      const enrollingByEmail = Boolean(user.mfaEmailCodeHash);
+      if (!enrollingByEmail && !user.mfaSecret) {
+        throw conflict("Start MFA setup before enabling it");
+      }
+
+      let codeOk = false;
+      if (enrollingByEmail) {
+        codeOk = await verifyStoredEmailCode(user, body.code);
+      } else if (user.mfaSecret) {
+        try {
+          codeOk = verifyTotp(decryptSecret(user.mfaSecret), body.code);
+        } catch {
+          codeOk = false;
+        }
+      }
+      if (!codeOk) throw unauthorized("Invalid verification code");
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          mfaEnabled: true,
+          mfaEnabledAt: new Date(),
+          ...(enrollingByEmail ? { mfaSecret: null } : {}),
+          ...CLEAR_EMAIL_CODE,
+        },
+      });
+      // A session created before enrollment must not keep bypassing MFA. Revoke
+      // every refresh token, then issue one for the device that just proved the
+      // code so it does not get logged out at the next access-token expiry.
+      await prisma.refreshToken.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      const tokens = await createSession(
+        user,
+        auth.workspaceId,
+        auth.role,
+        userAgentOf(request),
+      );
+      setRefreshCookie(reply, tokens.refreshToken);
+
+      await audit({
+        workspaceId: auth.workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_enabled",
+        entityType: "user",
+        entityId: user.id,
+        metadata: { otherSessionsRevoked: true },
+      });
+
+      return reply.status(200).send({ enabled: true });
+    },
+  );
+
+  app.post(
+    "/auth/mfa/disable",
+    {
+      preHandler: authenticate,
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Turn off MFA after confirming a TOTP code",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const body = parseOrThrow(mfaCodeSchema, request.body);
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user) throw unauthorized();
+      if (!user.mfaEnabled) {
+        throw conflict("MFA is not enabled");
+      }
+
+      const codeOk = await verifyMfaCode(user, body.code);
+      if (!codeOk) throw unauthorized("Invalid verification code");
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          mfaEnabled: false,
+          mfaSecret: null,
+          mfaEnabledAt: null,
+          ...CLEAR_EMAIL_CODE,
+        },
+      });
+
+      await audit({
+        workspaceId: auth.workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_disabled",
+        entityType: "user",
+        entityId: user.id,
+      });
+
+      return reply.status(200).send({ enabled: false });
+    },
+  );
+
+  app.post(
+    "/auth/website",
+    {
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Exchange a Meridian website session for a CRM session",
+      },
+    },
+    async (request, reply) => {
+      if (!config.websiteJwtSecret) {
+        throw new AppError(
+          503,
+          ERROR_CODES.SERVICE_UNAVAILABLE,
+          "Website SSO is not configured",
+        );
+      }
+
+      const body = parseOrThrow(websiteExchangeSchema, request.body);
+
+      let claims: WebsiteTokenClaims;
+      try {
+        claims = await verifyWebsiteToken(body.token, config.websiteJwtSecret);
+      } catch (error) {
+        if (error instanceof WebsiteSsoError) {
+          if (error.reason === "unconfigured") {
+            throw new AppError(
+              503,
+              ERROR_CODES.SERVICE_UNAVAILABLE,
+              "Website SSO is not configured",
+            );
+          }
+          if (error.reason === "forbidden") {
+            throw forbidden(
+              "This website account is not allowed to use the CRM",
+            );
+          }
+          throw unauthorized("This website session is invalid or expired");
+        }
+        throw error;
+      }
+
+      const { user, membership } = await resolveCrmIdentity(claims.email);
+
+      if (user.mfaEnabled) {
+        return reply.status(200).send(await sendEmailMfaChallenge(user));
+      }
+
+      const role = membership.role as Role;
+      const tokens = await createSession(
+        user,
+        membership.workspaceId,
+        role,
+        userAgentOf(request),
+      );
+      setRefreshCookie(reply, tokens.refreshToken);
+
+      await audit({
+        workspaceId: membership.workspaceId,
+        actorId: user.id,
+        action: "auth.website_sso",
+        entityType: "user",
+        entityId: user.id,
+        metadata: { websiteUserId: claims.websiteUserId },
+      });
+
+      return reply
+        .status(200)
+        .send(sessionBody(tokens, user, membership.workspace, role));
+    },
+  );
+
+  app.post(
+    "/auth/website/handoff/preview",
+    {
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Inspect a website login handoff code without consuming it",
+      },
+    },
+    async (request, reply) => {
+      if (!studioConfigured()) {
+        throw new AppError(
+          503,
+          ERROR_CODES.SERVICE_UNAVAILABLE,
+          "Website handoff is not configured",
+        );
+      }
+      const body = parseOrThrow(websiteHandoffSchema, request.body);
+      try {
+        const preview = parseOrThrow(
+          websiteHandoffPreviewSchema,
+          await websiteStudioRequest("/sso/inspect", {
+            method: "POST",
+            body,
+          }),
+        );
+        return reply.status(200).send(preview);
+      } catch (error) {
+        handoffFailure(error);
+      }
+    },
+  );
+
+  app.post(
+    "/auth/website/handoff",
+    {
+      config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Consume a website handoff code and start a CRM session",
+      },
+    },
+    async (request, reply) => {
+      if (!studioConfigured()) {
+        throw new AppError(
+          503,
+          ERROR_CODES.SERVICE_UNAVAILABLE,
+          "Website handoff is not configured",
+        );
+      }
+      const body = parseOrThrow(websiteHandoffSchema, request.body);
+      try {
+        const preview = parseOrThrow(
+          websiteHandoffPreviewSchema,
+          await websiteStudioRequest("/sso/consume", {
+            method: "POST",
+            body,
+          }),
+        );
+
+        if (!preview.isVerified || !preview.crmAccess) {
+          throw forbidden("This website account is not allowed to use the CRM");
+        }
+
+        const { user, membership } = await resolveCrmIdentity(preview.email);
+
+        if (user.mfaEnabled) {
+          return reply.status(200).send(await sendEmailMfaChallenge(user));
+        }
+
+        const role = membership.role as Role;
+        const tokens = await createSession(
+          user,
+          membership.workspaceId,
+          role,
+          userAgentOf(request),
+        );
+        setRefreshCookie(reply, tokens.refreshToken);
+
+        await audit({
+          workspaceId: membership.workspaceId,
+          actorId: user.id,
+          action: "auth.website_handoff",
+          entityType: "user",
+          entityId: user.id,
+          metadata: { websiteUserId: preview.websiteUserId },
+        });
+
+        return reply
+          .status(200)
+          .send(sessionBody(tokens, user, membership.workspace, role));
+      } catch (error) {
+        handoffFailure(error);
+      }
     },
   );
 

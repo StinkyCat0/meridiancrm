@@ -105,6 +105,7 @@ export async function buildApp(
     "/api/v1/auth/website/handoff": true,
     "/api/v1/auth/mfa/verify": true,
     "/api/v1/auth/refresh": true,
+    "/api/v1/auth/me": true,
   };
   app.addHook("onRequest", async (request, reply) => {
     if (

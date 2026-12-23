@@ -1,4 +1,4 @@
-import { Search, Settings } from "lucide-react";
+import { PanelsTopLeft, Search, Settings } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import { cn } from "../../lib/utils";
@@ -114,6 +114,11 @@ export function AppShell() {
         </nav>
 
         <div className="space-y-1 border-t border-border p-3">
+          <SidebarLink
+            to="/app/vision"
+            label="Vision gallery"
+            icon={PanelsTopLeft}
+          />
           <SidebarLink to="/app/settings" label="Settings" icon={Settings} />
           <UserMenu />
         </div>

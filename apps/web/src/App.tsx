@@ -14,6 +14,7 @@ import StudioAccessNotice from "./features/studio/StudioAccessNotice";
 import { AuthProvider, RequireRole } from "./lib/auth";
 import { queryClient } from "./lib/query";
 
+const VisionGallery = lazy(() => import("./features/vision"));
 const DashboardPage = lazy(() => import("./features/dashboard"));
 const ContactsPage = lazy(() => import("./features/contacts"));
 const CompaniesPage = lazy(() => import("./features/companies"));
@@ -96,6 +97,14 @@ export default function App() {
                 element={
                   <LazyRoute>
                     <DashboardPage />
+                  </LazyRoute>
+                }
+              />
+              <Route
+                path="vision/:screen?"
+                element={
+                  <LazyRoute>
+                    <VisionGallery />
                   </LazyRoute>
                 }
               />

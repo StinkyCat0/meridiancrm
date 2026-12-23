@@ -86,6 +86,12 @@ const QUICK_ACTIONS: readonly ActionSeed[] = [
 
 const NAVIGATION: readonly ActionSeed[] = [
   {
+    label: "Vision gallery",
+    sublabel: "Explore 17 design previews",
+    to: "/app/vision",
+    keywords: "northline design previews concepts",
+  },
+  {
     label: "Overview",
     sublabel: "Your day, revenue and priorities",
     to: "/app",

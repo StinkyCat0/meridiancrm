@@ -38,6 +38,7 @@ import { cn, formatDate, formatMoney } from "../../lib/utils";
 import { apiErrorMessage } from "../companies/lib";
 import { JobStatusBadge, useMembers } from "../operations/shared";
 import { DISPATCH_STATUS_LEGEND, DispatchMapView } from "./DispatchMap";
+import { buildSites } from "./sites";
 
 const UTC_TIME = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -121,6 +122,11 @@ export default function DispatchPage() {
     queryKey: queryKeys.dispatch.map(query),
     queryFn: () => api.dispatch.map(query),
   });
+
+  const sites = useMemo(
+    () => (mapQuery.data ? buildSites(mapQuery.data.stops) : []),
+    [mapQuery.data],
+  );
 
   const board = boardQuery.data;
   const stats = board?.stats;
@@ -306,77 +312,127 @@ export default function DispatchPage() {
         />
       </div>
 
-      <Card className="p-3">
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <p className="text-sm font-medium text-fg">Field map</p>
-            <p className="text-xs text-muted">
-              {mapQuery.data
-                ? `${mapQuery.data.stops.length} stop${mapQuery.data.stops.length === 1 ? "" : "s"} mapped`
-                : "Loading stops"}
-            </p>
-          </div>
-          <ul className="flex flex-wrap items-center gap-2.5">
-            {DISPATCH_STATUS_LEGEND.map((item) => (
-              <li
-                key={item.label}
-                className="flex items-center gap-1 text-[10px] text-muted"
-              >
-                <span
-                  className="size-2 rounded-full"
-                  style={{ backgroundColor: item.color }}
-                  aria-hidden="true"
-                />
-                {item.label}
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        {mapQuery.isPending ? (
-          <Skeleton className="h-[320px] w-full sm:h-[420px]" />
-        ) : mapQuery.isError ? (
-          <div className="flex h-[320px] flex-col items-center justify-center rounded-card border border-border bg-surface-2 px-6 text-center sm:h-[420px]">
-            <AlertTriangle className="size-5 text-danger" aria-hidden="true" />
-            <p className="mt-2 text-sm font-medium text-fg">
-              Could not load the map.
-            </p>
-            <p className="mt-1 max-w-xs text-xs text-muted">
-              {apiErrorMessage(mapQuery.error)}
-            </p>
-            <Button
-              variant="secondary"
-              className="mt-4"
-              onClick={() => void mapQuery.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
-        ) : mapQuery.data ? (
-          <>
-            <DispatchMapView
-              stops={mapQuery.data.stops}
-              depot={mapQuery.data.depot}
-              center={mapQuery.data.center}
-            />
-            <p className="mt-2 text-xs text-muted">
-              {mapQuery.data.missingLocationCount > 0
-                ? `${mapQuery.data.missingLocationCount} job${
-                    mapQuery.data.missingLocationCount === 1 ? "" : "s"
-                  } without coordinates — still listed on the board.`
-                : "Every job for this day has coordinates."}
-            </p>
-            <ul className="sr-only">
-              {mapQuery.data.stops.map((stop: DispatchStop) => (
-                <li key={stop.jobId}>
-                  {stop.number}, {stop.title}, {stop.customerName},{" "}
-                  {stop.address}, {stopStatusLabel(stop.status)}
+      <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:items-start">
+        <Card className="p-3">
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="text-sm font-medium text-fg">Field map</p>
+              <p className="text-xs text-muted">
+                {mapQuery.data
+                  ? `${mapQuery.data.stops.length} stop${mapQuery.data.stops.length === 1 ? "" : "s"} mapped`
+                  : "Loading stops"}
+              </p>
+            </div>
+            <ul className="flex flex-wrap items-center gap-2.5">
+              {DISPATCH_STATUS_LEGEND.map((item) => (
+                <li
+                  key={item.label}
+                  className="flex items-center gap-1 text-[10px] text-muted"
+                >
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: item.color }}
+                    aria-hidden="true"
+                  />
+                  {item.label}
                 </li>
               ))}
             </ul>
-          </>
-        ) : null}
-      </Card>
+          </div>
+
+          {mapQuery.isPending ? (
+            <Skeleton className="h-[320px] w-full sm:h-[420px]" />
+          ) : mapQuery.isError ? (
+            <div className="flex h-[320px] flex-col items-center justify-center rounded-card border border-border bg-surface-2 px-6 text-center sm:h-[420px]">
+              <AlertTriangle
+                className="size-5 text-danger"
+                aria-hidden="true"
+              />
+              <p className="mt-2 text-sm font-medium text-fg">
+                Could not load the map.
+              </p>
+              <p className="mt-1 max-w-xs text-xs text-muted">
+                {apiErrorMessage(mapQuery.error)}
+              </p>
+              <Button
+                variant="secondary"
+                className="mt-4"
+                onClick={() => void mapQuery.refetch()}
+              >
+                Try again
+              </Button>
+            </div>
+          ) : mapQuery.data ? (
+            <>
+              <DispatchMapView
+                stops={mapQuery.data.stops}
+                depot={mapQuery.data.depot}
+                center={mapQuery.data.center}
+              />
+              <p className="mt-2 text-xs text-muted">
+                {mapQuery.data.missingLocationCount > 0
+                  ? `${mapQuery.data.missingLocationCount} job${
+                      mapQuery.data.missingLocationCount === 1 ? "" : "s"
+                    } without coordinates — still listed on the board.`
+                  : "Every job for this day has coordinates."}
+              </p>
+              <ul className="sr-only">
+                {mapQuery.data.stops.map((stop: DispatchStop) => (
+                  <li key={stop.jobId}>
+                    {stop.number}, {stop.title}, {stop.customerName},{" "}
+                    {stop.address}, {stopStatusLabel(stop.status)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </Card>
+
+        <Card className="min-w-0 p-0">
+          <div className="px-4 pb-2 pt-4">
+            <p className="text-sm font-medium text-fg">Customer locations</p>
+            <p className="mt-0.5 text-xs text-muted">
+              {sites.length === 0
+                ? "Sites appear as stops get coordinates."
+                : `${sites.length} site${sites.length === 1 ? "" : "s"} for this day.`}
+            </p>
+          </div>
+          <ul className="divide-y divide-border border-t border-border">
+            {sites.map((site) => {
+              const nextStop = site.stops.find(
+                (stop) => stop.scheduledStart === site.nextStart,
+              );
+              return (
+                <li key={site.key} className="flex items-start gap-3 px-4 py-3">
+                  <span
+                    aria-hidden="true"
+                    className="num mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-accent/40 bg-accent/10 text-xs font-semibold text-accent"
+                  >
+                    {site.number}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-fg">
+                      {site.customerName}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs text-muted">
+                      {site.address}
+                    </p>
+                    <p className="mt-1 text-xs text-muted">
+                      {site.nextStart && nextStop
+                        ? `Next ${formatDate(site.nextStart, "h:mm a")} · ${nextStop.title}`
+                        : "No remaining visits today"}
+                    </p>
+                  </div>
+                  <span className="num shrink-0 text-xs text-muted">
+                    {site.stops.length}{" "}
+                    {site.stops.length === 1 ? "job" : "jobs"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      </div>
 
       {selected.size > 0 ? (
         <Card className="flex flex-col gap-3 border-accent/30 p-3 sm:flex-row sm:items-center sm:justify-between">

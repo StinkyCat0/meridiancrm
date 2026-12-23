@@ -136,7 +136,7 @@ These boundaries are deliberate and visible in the UI:
 
 ## Quickstart
 
-Requirements: Node.js 22+ and npm 10+.
+Requirements: Node.js ^22.12 or >=24 and npm 10+.
 
 ```bash
 npm install

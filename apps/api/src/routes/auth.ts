@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "../generated/prisma/client";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import {
   ERROR_CODES,

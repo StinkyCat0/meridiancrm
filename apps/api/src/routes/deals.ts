@@ -13,7 +13,7 @@ import {
   type StageHistoryEntry,
   type StageKind,
 } from "@meridian/contracts";
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "../generated/prisma/client";
 import { authenticate, getAuth, requireRole } from "../lib/auth.js";
 import { audit } from "../lib/audit.js";
 import { prisma } from "../lib/db.js";

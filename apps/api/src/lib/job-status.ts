@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "../generated/prisma/client";
 import {
   JOB_STATUS_META,
   JOB_STATUS_TRANSITIONS,

@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import {
   ERROR_CODES,
   websiteAccountProvisionSchema,

@@ -134,7 +134,9 @@ else
 fi
 
 log "Generating Prisma client"
-"$ROOT/node_modules/.bin/prisma" generate --schema "$ROOT/apps/api/prisma/schema.prisma"
+"$ROOT/node_modules/.bin/prisma" generate \
+  --schema "$ROOT/apps/api/prisma/schema.prisma" \
+  --config "$ROOT/apps/api/prisma.config.ts"
 
 # Preserve ignored build output so a failed local build cannot damage a running
 # PM2 process's files on disk.
@@ -232,7 +234,8 @@ restart_previous_api() {
 if [ "$MIGRATIONS_PENDING" = "1" ]; then
   log "Applying approved Prisma migrations"
   if ! DATABASE_URL="file:$DB_PATH" "$ROOT/node_modules/.bin/prisma" migrate deploy \
-    --schema "$ROOT/apps/api/prisma/schema.prisma"; then
+    --schema "$ROOT/apps/api/prisma/schema.prisma" \
+    --config "$ROOT/apps/api/prisma.config.ts"; then
     restore_local_dist
     restart_previous_api
     die "Prisma migration failed; previous API build restored"

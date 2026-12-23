@@ -58,7 +58,7 @@ only the email and workspace slug, never the password.
 ```bash
 cd /home/ssourin/Projects/meridianCRM
 DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
-  npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+  npm run db:deploy -w @meridian/api
 
 OWNER_EMAIL='owner@example.com' OWNER_NAME='Workspace Owner' \
   WORKSPACE_NAME='Meridian Studio' WORKSPACE_SLUG='meridian-studio' \
@@ -76,7 +76,7 @@ history or process arguments. Rotate it after the first login.
 ```bash
 cd /home/ssourin/Projects/meridianCRM
 DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
-  npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+  npm run db:deploy -w @meridian/api
 VITE_WEBSITE_URL=https://meridianstudios.org npm run build
 # Keep every previously hashed asset: a client with cached HTML must still
 # find its chunk. Only the HTML entry is replaced.

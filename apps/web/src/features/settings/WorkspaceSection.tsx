@@ -1,8 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import {
+  useEffect,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { toast } from "sonner";
-import { api, ApiError, type Currency } from "@meridian/api-client";
+import { api, ApiError, type Currency, type Role } from "@meridian/api-client";
 import {
   atLeast,
   BUSINESS_TYPE_META,
@@ -10,24 +15,77 @@ import {
   CURRENCIES,
   type BusinessType,
 } from "@meridian/contracts";
-import { Badge } from "../../components/ui/Badge";
+import { Badge, type BadgeTone } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "../../components/ui/Card";
-import { Field } from "../../components/ui/Field";
 import { Input } from "../../components/ui/Input";
 import { Select } from "../../components/ui/Select";
 import { useAuth } from "../../lib/auth";
 import { queryKeys } from "../../lib/query";
 import { formatDate } from "../../lib/utils";
 
+/** Matches TeamSection so the same role reads the same on every screen. */
+const ROLE_TONE: Record<Role, BadgeTone> = {
+  OWNER: "violet",
+  ADMIN: "accent",
+  MEMBER: "neutral",
+};
+
 function messageFor(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
+}
+
+/**
+ * One row of the vision's settings list: label (with optional hint) on the
+ * left, control or read-only value on the right. Stacks on small screens.
+ */
+function Row({
+  label,
+  hint,
+  htmlFor,
+  required = false,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  htmlFor?: string;
+  required?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-2 border-b border-border px-5 py-3 last:border-b-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+      <div className="min-w-0 sm:w-44 sm:shrink-0">
+        {htmlFor ? (
+          <label
+            htmlFor={htmlFor}
+            className="flex items-center gap-1 text-sm text-fg"
+          >
+            {label}
+            {required ? (
+              <span className="text-accent" aria-hidden="true">
+                *
+              </span>
+            ) : null}
+          </label>
+        ) : (
+          <span className="block text-sm text-fg">{label}</span>
+        )}
+        {hint ? (
+          <span className="mt-0.5 block text-xs leading-relaxed text-muted">
+            {hint}
+          </span>
+        ) : null}
+      </div>
+      <div className="min-w-0 sm:w-56">{children}</div>
+    </div>
+  );
 }
 
 export function WorkspaceSection() {
@@ -151,27 +209,23 @@ export function WorkspaceSection() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <div>
-          <CardTitle>Workspace</CardTitle>
-          <CardDescription className="mt-1">
-            Identity, service defaults and the depot every route starts from.
-          </CardDescription>
-        </div>
-        {role ? (
-          <Badge tone={atLeast(role, "ADMIN") ? "accent" : "neutral"}>
-            {role}
-          </Badge>
-        ) : null}
-      </CardHeader>
-      <CardContent>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => void handleSubmit(event)}
-        >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Name" htmlFor="workspace-name" required>
+    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Workspace defaults</CardTitle>
+            <CardDescription className="mt-1">
+              Identity, service defaults and the depot every route starts from.
+            </CardDescription>
+          </div>
+          <Badge tone="neutral">Editable by admins</Badge>
+        </CardHeader>
+        <CardContent className="p-0">
+          <form
+            id="workspace-form"
+            onSubmit={(event) => void handleSubmit(event)}
+          >
+            <Row label="Name" htmlFor="workspace-name" required>
               <Input
                 id="workspace-name"
                 value={name}
@@ -179,8 +233,9 @@ export function WorkspaceSection() {
                 disabled={!canManage}
                 onChange={(event) => setName(event.target.value)}
               />
-            </Field>
-            <Field
+            </Row>
+
+            <Row
               label="Currency"
               htmlFor="workspace-currency"
               hint="Used for pipeline and revenue reporting."
@@ -199,11 +254,9 @@ export function WorkspaceSection() {
                   </option>
                 ))}
               </Select>
-            </Field>
-          </div>
+            </Row>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
+            <Row
               label="Business type"
               htmlFor="workspace-business-type"
               hint="Defaults to home services and shapes drafts and labels."
@@ -222,8 +275,9 @@ export function WorkspaceSection() {
                   </option>
                 ))}
               </Select>
-            </Field>
-            <Field
+            </Row>
+
+            <Row
               label="Timezone"
               htmlFor="workspace-timezone"
               hint="IANA zone used for schedules, e.g. America/New_York."
@@ -236,90 +290,69 @@ export function WorkspaceSection() {
                 placeholder="America/New_York"
                 onChange={(event) => setTimezone(event.target.value)}
               />
-            </Field>
-          </div>
+            </Row>
 
-          <Field
-            label="Service area"
-            htmlFor="workspace-service-area"
-            hint="Default area shown on schedules and customer drafts."
-          >
-            <Input
-              id="workspace-service-area"
-              value={serviceArea}
-              maxLength={160}
-              disabled={!canManage}
-              placeholder="Austin, TX and surrounding areas"
-              onChange={(event) => setServiceArea(event.target.value)}
-            />
-          </Field>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              label="Depot latitude"
-              htmlFor="workspace-depot-latitude"
-              hint="Optional. Route start point, between -90 and 90."
+            <Row
+              label="Service area"
+              htmlFor="workspace-service-area"
+              hint="Default area shown on schedules and customer drafts."
             >
               <Input
-                id="workspace-depot-latitude"
-                inputMode="decimal"
-                value={depotLatitude}
+                id="workspace-service-area"
+                value={serviceArea}
+                maxLength={160}
                 disabled={!canManage}
-                placeholder="30.2672"
-                onChange={(event) => setDepotLatitude(event.target.value)}
+                placeholder="Austin, TX and surrounding areas"
+                onChange={(event) => setServiceArea(event.target.value)}
               />
-            </Field>
-            <Field
-              label="Depot longitude"
-              htmlFor="workspace-depot-longitude"
-              hint="Optional. Set together with latitude, between -180 and 180."
+            </Row>
+
+            <Row
+              label="Depot coordinates"
+              hint="Optional route start point. Set both, or leave both blank."
             >
-              <Input
-                id="workspace-depot-longitude"
-                inputMode="decimal"
-                value={depotLongitude}
-                disabled={!canManage}
-                placeholder="-97.7431"
-                onChange={(event) => setDepotLongitude(event.target.value)}
-              />
-            </Field>
-          </div>
+              <div className="flex gap-2">
+                <Input
+                  aria-label="Depot latitude"
+                  inputMode="decimal"
+                  value={depotLatitude}
+                  disabled={!canManage}
+                  placeholder="30.2672"
+                  onChange={(event) => setDepotLatitude(event.target.value)}
+                />
+                <Input
+                  aria-label="Depot longitude"
+                  inputMode="decimal"
+                  value={depotLongitude}
+                  disabled={!canManage}
+                  placeholder="-97.7431"
+                  onChange={(event) => setDepotLongitude(event.target.value)}
+                />
+              </div>
+            </Row>
 
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Slug" htmlFor="workspace-slug">
-              <Input
-                id="workspace-slug"
-                value={workspace?.slug ?? ""}
-                readOnly
-                className="opacity-60"
-              />
-            </Field>
-            <Field label="Created" htmlFor="workspace-created">
-              <Input
-                id="workspace-created"
-                value={formatDate(workspace?.createdAt)}
-                readOnly
-                className="opacity-60"
-              />
-            </Field>
-          </div>
+            {!canManage ? (
+              <p className="mx-5 mt-4 flex items-start gap-2 rounded-input border border-border bg-surface-2 px-3 py-2.5 text-xs leading-relaxed text-muted">
+                <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                Only workspace admins can change these settings. You can still
+                review them here.
+              </p>
+            ) : null}
 
-          {!canManage ? (
-            <p className="flex items-start gap-2 rounded-input border border-border bg-surface-2 px-3 py-2.5 text-xs leading-relaxed text-muted">
-              <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-              Only workspace admins can change these settings. You can still
-              review them here.
-            </p>
-          ) : null}
-
-          {error ? (
-            <p role="alert" className="text-sm leading-relaxed text-danger">
-              {error}
-            </p>
-          ) : null}
-
+            {error ? (
+              <p
+                role="alert"
+                className="mx-5 mt-4 text-sm leading-relaxed text-danger"
+              >
+                {error}
+              </p>
+            ) : null}
+          </form>
+        </CardContent>
+        <CardFooter className="justify-end">
           <Button
             type="submit"
+            form="workspace-form"
             variant="primary"
             loading={saving}
             disabled={!canManage}
@@ -327,8 +360,41 @@ export function WorkspaceSection() {
           >
             Save workspace
           </Button>
-        </form>
-      </CardContent>
-    </Card>
+        </CardFooter>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>Workspace details</CardTitle>
+            <CardDescription className="mt-1">
+              Fixed identity for this workspace.
+            </CardDescription>
+          </div>
+          <Badge tone="neutral">Read-only</Badge>
+        </CardHeader>
+        <CardContent className="p-0">
+          <Row label="Slug">
+            <span className="block truncate text-sm text-fg sm:text-right">
+              {workspace?.slug ?? "—"}
+            </span>
+          </Row>
+          <Row label="Created">
+            <span className="block text-sm text-fg sm:text-right">
+              {formatDate(workspace?.createdAt)}
+            </span>
+          </Row>
+          <Row label="Your role">
+            <div className="flex sm:justify-end">
+              {role ? (
+                <Badge tone={ROLE_TONE[role]}>{role}</Badge>
+              ) : (
+                <span className="text-sm text-muted">—</span>
+              )}
+            </div>
+          </Row>
+        </CardContent>
+      </Card>
+    </div>
   );
 }

@@ -19,7 +19,8 @@ export default defineConfig({
     // SQLite has a single writer; keep suites serial and deterministic.
     fileParallelism: false,
     pool: "forks",
-    poolOptions: { forks: { singleFork: true } },
+    maxWorkers: 1,
+    isolate: false,
     testTimeout: 20_000,
     hookTimeout: 30_000,
     coverage: {
@@ -32,6 +33,7 @@ export default defineConfig({
         "src/test/**",
         "src/worker/**",
         "src/**/*.d.ts",
+        "src/generated/**",
         "prisma/**",
       ],
       // Deliberately conservative floor: it fails a collapse in coverage without

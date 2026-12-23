@@ -1,5 +1,5 @@
 import type { FastifyError, FastifyInstance, FastifyReply } from "fastify";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { ZodError, type ZodTypeAny, type output as ZodOutput } from "zod";
 import { ERROR_CODES, type PageMeta } from "@meridian/contracts";
 

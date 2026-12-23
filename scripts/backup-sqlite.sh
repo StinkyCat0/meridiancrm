@@ -102,6 +102,15 @@ sql_quote() {
   printf '%s' "$1" | sed "s/'/''/g"
 }
 
+prisma_db_execute() {
+  # Prisma 7 reads the datasource URL from prisma.config.ts, not --url.
+  if [ -f "$REPO_ROOT/apps/api/prisma.config.ts" ]; then
+    "$@" db execute --stdin --config "$REPO_ROOT/apps/api/prisma.config.ts"
+  else
+    "$@" db execute --stdin
+  fi
+}
+
 DB=$(resolve_db_path)
 [ -f "$DB" ] || die "database not found: $DB (set DB_PATH or DATABASE_URL)"
 [ -r "$DB" ] || die "database is not readable: $DB"
@@ -137,12 +146,18 @@ else
   # copied into a container (outside the repo tree) usable when the shell's
   # working directory is still the app package.
   if [ -n "$prisma_bin" ]; then
-    printf "VACUUM INTO '%s';\n" "$(sql_quote "$tmp")" |
-      "$prisma_bin" db execute --stdin --url "file:$DB" >/dev/null ||
+    (
+      export DATABASE_URL="file:$DB"
+      printf "VACUUM INTO '%s';\n" "$(sql_quote "$tmp")" |
+        prisma_db_execute "$prisma_bin"
+    ) >/dev/null ||
       die "Prisma VACUUM INTO fallback failed"
   elif command -v npx >/dev/null 2>&1; then
-    printf "VACUUM INTO '%s';\n" "$(sql_quote "$tmp")" |
-      npx --no-install prisma db execute --stdin --url "file:$DB" >/dev/null ||
+    (
+      export DATABASE_URL="file:$DB"
+      printf "VACUUM INTO '%s';\n" "$(sql_quote "$tmp")" |
+        prisma_db_execute npx --no-install prisma
+    ) >/dev/null ||
       die "Prisma VACUUM INTO fallback failed"
   else
     die "sqlite3 is not installed and the Prisma CLI was not found; install sqlite3 or run npm install"

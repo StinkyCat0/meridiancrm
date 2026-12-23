@@ -11,6 +11,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 SCHEMA="${PRISMA_SCHEMA:-$ROOT/apps/api/prisma/schema.prisma}"
+CONFIG="${PRISMA_CONFIG:-$ROOT/apps/api/prisma.config.ts}"
 DB_PATH="${DB_PATH:-${CRM_DB_PATH:-/home/ssourin/meridian-crm-data/meridian.db}}"
 PRISMA_BIN="${PRISMA_BIN:-$ROOT/node_modules/.bin/prisma}"
 
@@ -21,10 +22,11 @@ die() {
 
 [ -x "$PRISMA_BIN" ] || die "Prisma CLI not found: $PRISMA_BIN"
 [ -f "$SCHEMA" ] || die "Prisma schema not found: $SCHEMA"
+[ -f "$CONFIG" ] || die "Prisma config not found: $CONFIG"
 [ -f "$DB_PATH" ] || die "SQLite database not found: $DB_PATH"
 
 set +e
-OUTPUT="$(DATABASE_URL="file:$DB_PATH" "$PRISMA_BIN" migrate status --schema "$SCHEMA" 2>&1)"
+OUTPUT="$(DATABASE_URL="file:$DB_PATH" "$PRISMA_BIN" migrate status --schema "$SCHEMA" --config "$CONFIG" 2>&1)"
 STATUS=$?
 set -e
 printf '%s\n' "$OUTPUT"

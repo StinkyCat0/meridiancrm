@@ -20,7 +20,7 @@ import type {
   AutomationRule as AutomationRuleRow,
   AutomationRun as AutomationRunRow,
   Prisma,
-} from "@prisma/client";
+} from "../generated/prisma/client";
 import { prisma } from "./db.js";
 import type { DomainEvent } from "./events.js";
 import { iso, parseTags } from "./http.js";

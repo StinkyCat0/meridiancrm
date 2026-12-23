@@ -2,13 +2,13 @@
   "name": "meridian-crm",
   "version": "0.2.0",
   "private": true,
-  "description": "Meridian CRM \u2014 service operations for field teams.",
+  "description": "Meridian CRM — service operations for field teams.",
   "workspaces": [
     "apps/*",
     "packages/*"
   ],
   "engines": {
-    "node": ">=22"
+    "node": "^22.12.0 || >=24.0.0"
   },
   "scripts": {
     "dev": "concurrently -k -n api,web -c cyan,magenta \"npm:dev:api\" \"npm:dev:web\"",
@@ -27,10 +27,18 @@
     "format": "prettier --write \"**/*.{ts,tsx,css,md,json}\" --ignore-path .prettierignore",
     "format:check": "prettier --check \"**/*.{ts,tsx,css,md,json}\" --ignore-path .prettierignore"
   },
+  "overrides": {
+    "cross-spawn": "^7.1.2",
+    "effect": "^3.22.6",
+    "mysql2": "^3.27.0"
+  },
   "devDependencies": {
-    "@vitest/coverage-v8": "^3.2.7",
+    "@vitest/coverage-v8": "^4.1.12",
     "concurrently": "^9.1.2",
     "prettier": "^3.4.2",
     "typescript": "^5.7.3"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true
   }
 }

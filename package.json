@@ -20,6 +20,7 @@
     "test:coverage": "npm run test -w @meridian/contracts && npm run test:coverage -w @meridian/api",
     "db:setup": "npm run db:setup -w @meridian/api",
     "seed": "npm run seed -w @meridian/api",
+    "deploy": "scripts/deploy.sh",
     "verify": "npm run test && npm run build",
     "verify:ci": "npm run format:check && npm run test:coverage && npm run typecheck && npm run build",
     "typecheck": "npm run typecheck -w @meridian/api && npm run typecheck -w @meridian/web",

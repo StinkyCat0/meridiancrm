@@ -1,9 +1,10 @@
 # Deployment
 
 Current supported scope is **local development and a single machine**. The `deploy/` directory holds
-PM2 and nginx configuration for the same-host production setup described below; nothing is deployed
-automatically, and the Docker and Compose files describe an alternative self-hosted run. Multi-instance
-and managed-database deployments are not supported yet (see the SQLite caveat).
+PM2 and nginx configuration for the same-host production setup described below. CI does not deploy;
+the production host can opt into pull-to-deploy with the local hook described below. The Docker and
+Compose files describe an alternative self-hosted run. Multi-instance and managed-database
+deployments are not supported yet (see the SQLite caveat).
 
 ## Local development
 
@@ -88,6 +89,30 @@ curl -fsS http://127.0.0.1:4000/api/v1/health
 PM2 creates `/home/ssourin/meridian-crm-logs` mode 700 and writes `meridian-crm.out.log` and
 `meridian-crm.error.log` there. The process binds `HOST=127.0.0.1`, so the health check above is the
 only direct route to the API.
+
+### Pull-to-deploy hook on the production host
+
+`scripts/deploy.sh` is the repeatable host deploy: it checks for a clean `main`, runs tests and
+typechecks, builds API and web, backs up SQLite safely, applies Prisma migrations, publishes the
+web build while keeping old hashed assets and PWA workbox files, reloads PM2, and verifies both the
+loopback API health and the local nginx-served entry asset. It never edits nginx or uses sudo.
+
+Enable the local `post-merge` hook only on this production checkout:
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+scripts/install-deploy-hook.sh
+```
+
+Now a successful `git pull` on `main` deploys automatically when the tracked working tree is clean.
+A no-op pull does nothing, and another branch is skipped. The hook writes output to
+`/home/ssourin/meridian-crm-logs/deploy.log`. Disable it with
+`git config --local --unset meridian.autoDeploy`. Run a manual deploy with `npm run deploy`.
+
+This hook is deliberately local configuration, not committed behavior: Kevin's clone does not
+deploy when he pulls. For collaboration, clone both `meridian-website` and `meridiancrm`, work on a
+branch with the local demo database, and merge through a PR. Pull on this PC only after the change
+is merged to `main`.
 
 ### Install the nginx site
 

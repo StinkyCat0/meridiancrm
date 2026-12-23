@@ -23,6 +23,7 @@ import {
   BadgeDollarSign,
   Banknote,
   Download,
+  Paperclip,
   Plus,
   Receipt,
   RefreshCw,
@@ -71,6 +72,7 @@ import {
   fromCents,
   toCents,
 } from "../../lib/utils";
+import { AttachmentPanel } from "../attachments/AttachmentPanel";
 import { apiErrorMessage } from "../companies/lib";
 import { compactMoney, monthYearLabel } from "../dashboard/format";
 import { fromDateInput, toDateInput } from "../operations/shared";
@@ -404,6 +406,7 @@ function ExpenseFormModal({
   );
   const [jobId, setJobId] = useState(expense?.jobId ?? "");
   const [userId, setUserId] = useState(expense?.user?.id ?? "");
+  const [receiptUrl, setReceiptUrl] = useState(expense?.receiptUrl ?? "");
   const [errors, setErrors] = useState<{
     description?: string;
     amount?: string;
@@ -466,6 +469,7 @@ function ExpenseFormModal({
       incurredAt: fromDateInput(incurredAt),
       jobId: jobId || null,
       userId: userId || null,
+      receiptUrl: receiptUrl.trim() || null,
     });
   }
 
@@ -582,7 +586,70 @@ function ExpenseFormModal({
             </Select>
           </Field>
         </div>
+
+        <Field
+          label="Receipt URL"
+          hint="Optional external link. Upload receipt files from the Receipts action."
+        >
+          <Input
+            type="url"
+            value={receiptUrl}
+            maxLength={500}
+            onChange={(event) => setReceiptUrl(event.target.value)}
+            placeholder="https://…"
+          />
+        </Field>
       </form>
+    </Modal>
+  );
+}
+
+interface ExpenseAttachmentsModalProps {
+  expense: Expense;
+  currency: string;
+  canManage: boolean;
+  onClose: () => void;
+}
+
+function ExpenseAttachmentsModal({
+  expense,
+  currency,
+  canManage,
+  onClose,
+}: ExpenseAttachmentsModalProps) {
+  const receiptUrl =
+    expense.receiptUrl && /^https?:\/\//i.test(expense.receiptUrl)
+      ? expense.receiptUrl
+      : null;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Expense receipts"
+      description={`${expense.description} · ${formatMoney(expense.amount, currency)}`}
+      size="lg"
+    >
+      <div className="space-y-4">
+        {receiptUrl ? (
+          <div className="rounded-card border border-border bg-surface-2/40 p-3">
+            <p className="label-micro mb-1">Linked receipt URL</p>
+            <a
+              href={receiptUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="break-all text-sm text-accent hover:text-fg"
+            >
+              {receiptUrl}
+            </a>
+          </div>
+        ) : null}
+        <AttachmentPanel
+          entityType="expense"
+          entityId={expense.id}
+          canUpload={canManage}
+          canDelete={canManage}
+        />
+      </div>
     </Modal>
   );
 }
@@ -691,6 +758,7 @@ export default function RevenuePage() {
   const [customTo, setCustomTo] = useState(isoDate(new Date()));
   const [editing, setEditing] = useState<Expense | null>(null);
   const [creating, setCreating] = useState(false);
+  const [viewingReceipts, setViewingReceipts] = useState<Expense | null>(null);
   const [exporting, setExporting] = useState<"payments" | "expenses" | null>(
     null,
   );
@@ -1208,6 +1276,7 @@ export default function RevenuePage() {
                     <Th>Job</Th>
                     <Th>Technician</Th>
                     <Th align="right">Amount</Th>
+                    <Th>Receipts</Th>
                     {canManage ? <Th align="right">Actions</Th> : null}
                   </tr>
                 </thead>
@@ -1235,6 +1304,17 @@ export default function RevenuePage() {
                       </Td>
                       <Td align="right">
                         {formatMoney(expense.amount, currency)}
+                      </Td>
+                      <Td>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setViewingReceipts(expense)}
+                          aria-label={`View receipts for ${expense.description}`}
+                        >
+                          <Paperclip className="size-3.5" aria-hidden="true" />
+                          {expense.receiptUrl ? "Receipt" : "Files"}
+                        </Button>
                       </Td>
                       {canManage ? (
                         <Td align="right">
@@ -1293,6 +1373,15 @@ export default function RevenuePage() {
           expense={editing}
           currency={currency}
           onClose={() => setEditing(null)}
+        />
+      ) : null}
+
+      {viewingReceipts ? (
+        <ExpenseAttachmentsModal
+          expense={viewingReceipts}
+          currency={currency}
+          canManage={canManage}
+          onClose={() => setViewingReceipts(null)}
         />
       ) : null}
 

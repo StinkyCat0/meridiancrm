@@ -3,6 +3,7 @@ import {
   type ActivityType,
   type AgingSummary,
   type AssistantBrief,
+  type Attachment,
   type AuditEntry,
   type AuthSession,
   type ForgotPasswordInput,
@@ -222,6 +223,7 @@ type QueryInput = URLSearchParams | object;
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
+  formData?: FormData;
   query?: QueryInput;
   signal?: AbortSignal;
   skipAuth?: boolean;
@@ -274,7 +276,7 @@ async function sendRequest(
   accept: string,
 ): Promise<Response> {
   const headers = new Headers({ Accept: accept });
-  if (options.body !== undefined)
+  if (options.body !== undefined && options.formData === undefined)
     headers.set("Content-Type", "application/json");
   if (!options.skipAuth && accessToken)
     headers.set("Authorization", `Bearer ${accessToken}`);
@@ -284,7 +286,11 @@ async function sendRequest(
     headers,
     credentials: "include",
   };
-  if (options.body !== undefined) init.body = JSON.stringify(options.body);
+  if (options.formData !== undefined) {
+    init.body = options.formData;
+  } else if (options.body !== undefined) {
+    init.body = JSON.stringify(options.body);
+  }
   if (options.signal) init.signal = options.signal;
 
   let response: Response;
@@ -1322,6 +1328,56 @@ const finance = {
     }),
 };
 
+function attachmentFilename(file: Blob): string {
+  if ("name" in file && typeof file.name === "string" && file.name.trim()) {
+    return file.name.trim();
+  }
+  return "attachment";
+}
+
+function toAttachmentForm(file: Blob, filename?: string): FormData {
+  const form = new FormData();
+  form.append("file", file, filename?.trim() || attachmentFilename(file));
+  return form;
+}
+
+const attachments = {
+  listForExpense: (expenseId: string): Promise<Attachment[]> =>
+    execute<Attachment[]>(
+      `/finance/expenses/${encodeURIComponent(expenseId)}/attachments`,
+    ),
+  uploadForExpense: (
+    expenseId: string,
+    file: Blob,
+    filename?: string,
+  ): Promise<Attachment> =>
+    execute<Attachment>(
+      `/finance/expenses/${encodeURIComponent(expenseId)}/attachments`,
+      { method: "POST", formData: toAttachmentForm(file, filename) },
+    ),
+  deleteForExpense: (expenseId: string, attachmentId: string): Promise<void> =>
+    execute<void>(
+      `/finance/expenses/${encodeURIComponent(expenseId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      { method: "DELETE" },
+    ),
+  listForJob: (jobId: string): Promise<Attachment[]> =>
+    execute<Attachment[]>(`/jobs/${encodeURIComponent(jobId)}/attachments`),
+  uploadForJob: (
+    jobId: string,
+    file: Blob,
+    filename?: string,
+  ): Promise<Attachment> =>
+    execute<Attachment>(`/jobs/${encodeURIComponent(jobId)}/attachments`, {
+      method: "POST",
+      formData: toAttachmentForm(file, filename),
+    }),
+  deleteForJob: (jobId: string, attachmentId: string): Promise<void> =>
+    execute<void>(
+      `/jobs/${encodeURIComponent(jobId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      { method: "DELETE" },
+    ),
+};
+
 const exportsApi = {
   invoices: (query?: InvoiceExportQuery): Promise<Blob> =>
     executeBlob("/exports/invoices.csv", { query }),
@@ -1521,6 +1577,7 @@ export const api = {
   communications,
   dispatch,
   finance,
+  attachments,
   exports: exportsApi,
   automations,
   intelligence,
@@ -1537,6 +1594,7 @@ export type {
   ActivityType,
   AgingSummary,
   AssistantBrief,
+  Attachment,
   AuditEntry,
   AuthSession,
   MfaChallenge,

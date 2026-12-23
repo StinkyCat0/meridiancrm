@@ -14,6 +14,7 @@ import {
 } from "@meridian/contracts";
 import type { Prisma } from "../generated/prisma/client";
 import { authenticate, getAuth, requireRole } from "../lib/auth.js";
+import { deleteAttachmentFiles } from "../lib/attachments.js";
 import { audit } from "../lib/audit.js";
 import { prisma } from "../lib/db.js";
 import {
@@ -763,7 +764,12 @@ export async function jobRoutes(app: FastifyInstance): Promise<void> {
       const { id } = parseOrThrow(idParamsSchema, request.params);
       const existing = await loadJobRow(auth.workspaceId, id);
       await requireRole(request, "ADMIN");
+      const attachments = await prisma.attachment.findMany({
+        where: { workspaceId: auth.workspaceId, jobId: existing.id },
+        select: { storageKey: true },
+      });
       await prisma.job.delete({ where: { id: existing.id } });
+      await deleteAttachmentFiles(attachments.map((row) => row.storageKey));
       await audit({
         workspaceId: auth.workspaceId,
         actorId: auth.userId,

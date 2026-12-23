@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { randomBytes } from "node:crypto";
+import { resolve } from "node:path";
 
 // In production the selected env file is authoritative: an interactive shell
 // may still export NODE_ENV=production or a stale JWT_SECRET, and those values
@@ -185,4 +186,14 @@ export const config = {
   )
     .trim()
     .replace(/\/+$/, ""),
+  /** Private tenant-scoped attachment storage; never inside the public web root. */
+  attachmentsDir:
+    (process.env.ATTACHMENTS_DIR ?? "").trim() ||
+    resolve(process.cwd(), "storage", "attachments"),
+  attachmentMaxBytes: int(process.env.ATTACHMENT_MAX_BYTES, 10 * 1024 * 1024),
+  attachmentUrlTtlSeconds: int(process.env.ATTACHMENT_URL_TTL_SECONDS, 300),
+  /** Optional dedicated HMAC key; falls back to a key derived from JWT_SECRET. */
+  attachmentSigningSecret: (process.env.ATTACHMENT_SIGNING_SECRET ?? "").trim(),
+  /** Optional external scanner executable; configured failures fail closed. */
+  attachmentAntivirusCommand: (process.env.ATTACHMENT_AV_COMMAND ?? "").trim(),
 } as const;

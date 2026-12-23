@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import cors from "@fastify/cors";
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
+import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
@@ -28,7 +29,9 @@ const STATIC_CSP = [
 ].join("; ");
 
 const redactSensitiveUrl = (url: string): string =>
-  url.replace(/\/invite\/[^/?#]+/gi, "/invite/[redacted]");
+  url
+    .replace(/\/invite\/[^/?#]+/gi, "/invite/[redacted]")
+    .replace(/([?&]signature=)[^&#]+/gi, "$1[redacted]");
 
 const REQUEST_ID_HEADER = "x-request-id";
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
@@ -109,6 +112,14 @@ export async function buildApp(
       },
     }),
   });
+  await app.register(multipart, {
+    limits: {
+      fileSize: config.attachmentMaxBytes,
+      files: 1,
+      fields: 4,
+      parts: 5,
+    },
+  });
   await app.register(swagger, {
     openapi: {
       openapi: "3.0.3",
@@ -145,6 +156,10 @@ export async function buildApp(
           description: "Dispatch board, map and route planning",
         },
         { name: "finance", description: "Payments, expenses and margins" },
+        {
+          name: "attachments",
+          description: "Receipts and job attachments with signed downloads",
+        },
         { name: "automations", description: "Workflow rules and runs" },
         {
           name: "intelligence",

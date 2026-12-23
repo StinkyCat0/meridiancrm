@@ -90,27 +90,9 @@ fi
 exec 9>"$DEPLOY_LOCK"
 flock -n 9 || die "another deploy is already running"
 
-MIGRATIONS_PENDING=0
-set +e
-DB_PATH="$DB_PATH" PRISMA_SCHEMA="$ROOT/apps/api/prisma/schema.prisma" \
-  "$ROOT/scripts/check-pending-migrations.sh"
-MIGRATION_CHECK=$?
-set -e
-case "$MIGRATION_CHECK" in
-  0)
-    ;;
-  3)
-    if [ "${DEPLOY_APPROVE_MIGRATIONS:-0}" != "1" ]; then
-      die "pending Prisma migrations detected; live service, web files, and database were not changed. Review and apply them manually, or rerun with DEPLOY_APPROVE_MIGRATIONS=1 after approval"
-    fi
-    MIGRATIONS_PENDING=1
-    log "Pending Prisma migrations explicitly approved by DEPLOY_APPROVE_MIGRATIONS=1"
-    ;;
-  *)
-    die "could not determine Prisma migration status; live service, web files, and database were not changed"
-    ;;
-esac
-
+# Install dependencies before the migration probe so a checked-out Prisma major
+# upgrade runs with its matching CLI. This does not touch the live PM2 process,
+# web files, or database yet.
 # Test/build processes must not inherit a production shell environment. The
 # PM2 config supplies production values on restart.
 unset NODE_ENV JWT_SECRET WEBSITE_STUDIO_TOKEN WEBSITE_INTAKE_SECRET \
@@ -132,6 +114,27 @@ if [ "$NEED_INSTALL" = "1" ]; then
 else
   log "Dependencies already match package-lock.json"
 fi
+
+MIGRATIONS_PENDING=0
+set +e
+DB_PATH="$DB_PATH" PRISMA_SCHEMA="$ROOT/apps/api/prisma/schema.prisma" \
+  "$ROOT/scripts/check-pending-migrations.sh"
+MIGRATION_CHECK=$?
+set -e
+case "$MIGRATION_CHECK" in
+  0)
+    ;;
+  3)
+    if [ "${DEPLOY_APPROVE_MIGRATIONS:-0}" != "1" ]; then
+      die "pending Prisma migrations detected; live service, web files, and database were not changed. Review and apply them manually, or rerun with DEPLOY_APPROVE_MIGRATIONS=1 after approval"
+    fi
+    MIGRATIONS_PENDING=1
+    log "Pending Prisma migrations explicitly approved by DEPLOY_APPROVE_MIGRATIONS=1"
+    ;;
+  *)
+    die "could not determine Prisma migration status; live service, web files, and database were not changed"
+    ;;
+esac
 
 log "Generating Prisma client"
 "$ROOT/node_modules/.bin/prisma" generate \

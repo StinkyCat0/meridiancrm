@@ -109,6 +109,11 @@ export const queryKeys = {
     expenses: (query?: unknown) =>
       ["finance", "expenses", query ?? null] as const,
   },
+  attachments: {
+    all: ["attachments"] as const,
+    list: (entityType: "expense" | "job", entityId: string) =>
+      ["attachments", entityType, entityId] as const,
+  },
   automations: {
     all: ["automations"] as const,
     list: (query?: unknown) => ["automations", "list", query ?? null] as const,

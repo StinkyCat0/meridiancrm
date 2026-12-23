@@ -25,6 +25,7 @@ import { Skeleton } from "../../components/ui/Skeleton";
 import { useAuth } from "../../lib/auth";
 import { queryKeys } from "../../lib/query";
 import { formatDate, formatDateTime, formatMoney } from "../../lib/utils";
+import { AttachmentPanel } from "../attachments/AttachmentPanel";
 import { apiErrorMessage } from "../companies/lib";
 import {
   EstimateStatusBadge,
@@ -36,6 +37,7 @@ import {
 import {
   JOB_STATUS_TRANSITIONS,
   RECURRENCE_LABEL,
+  atLeast,
   type JobStatus,
 } from "@meridian/contracts";
 
@@ -117,8 +119,9 @@ export function JobDetailModal({
 }: JobDetailModalProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { workspace } = useAuth();
+  const { workspace, role } = useAuth();
   const currency = workspace?.currency ?? "USD";
+  const canManageAttachments = role ? atLeast(role, "ADMIN") : false;
   const [canceling, setCanceling] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [invoicePage, setInvoicePage] = useState(1);
@@ -680,6 +683,24 @@ export function JobDetailModal({
                 ) : null}
               </div>
             ) : null}
+          </section>
+
+          <section
+            aria-labelledby="job-attachments-heading"
+            className="space-y-3"
+          >
+            <h3
+              id="job-attachments-heading"
+              className="text-sm font-medium text-fg"
+            >
+              Attachments
+            </h3>
+            <AttachmentPanel
+              entityType="job"
+              entityId={job.id}
+              canUpload
+              canDelete={canManageAttachments}
+            />
           </section>
 
           {job.notes ? (

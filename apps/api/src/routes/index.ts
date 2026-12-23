@@ -18,6 +18,7 @@ import { communicationsRoutes } from "./communications.js";
 import { timelineRoutes } from "./timeline.js";
 import { dispatchRoutes } from "./dispatch.js";
 import { financeRoutes } from "./finance.js";
+import { attachmentsRoutes } from "./attachments.js";
 import { automationRoutes } from "./automations.js";
 import { intelligenceRoutes } from "./intelligence.js";
 import { teamRoutes } from "./team.js";
@@ -59,6 +60,7 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   await app.register(timelineRoutes);
   await app.register(dispatchRoutes);
   await app.register(financeRoutes);
+  await app.register(attachmentsRoutes);
   await app.register(automationRoutes);
   await app.register(intelligenceRoutes);
   await app.register(teamRoutes);

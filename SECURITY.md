@@ -92,7 +92,13 @@ Only the latest released minor receives fixes.
   the workspace audit log (ADMIN+ to read), including job status changes, invoice payments, expenses,
   and automation changes.
 - **Invites.** Random 256-bit tokens stored hashed, 7-day expiry, single-use, revocable, and tied to
-  the invited email and role.
+  the invited email and role. Invite creation also sends the link through the transactional email
+  boundary.
+- **Transactional email.** Provider-agnostic boundary configured only through environment variables.
+  The default `log` transport records recipient, subject, and tag metadata and never logs bodies,
+  links, tokens, or credentials. Password-reset tokens are random 256-bit values stored SHA-256
+  hashed, expire after 30 minutes, are single-use, are replaced on a new request, and revoke active
+  refresh tokens on completion. Reset request and completion write audit rows without token data.
 - **CI security gates.** CodeQL `security-extended` runs on pull requests, pushes to `main`, and a
   weekly schedule. The Verify job runs `npm audit --omit=dev --audit-level=critical`, a Prettier check, contracts tests, API tests with a coverage floor,
   sequential typechecks, and both builds.
@@ -119,7 +125,7 @@ Only the latest released minor receives fixes.
   consent, and secret storage) before it is enabled; the current deployment calls no provider.
 - No external model: draft and recommendation quality is bounded by local rules, but there is also
   no provider data-processing surface.
-- No MFA, SSO/SAML, or password-reset email flow. Password changes require the current password.
+- No SSO/SAML; password changes require the current password or a single-use reset link.
 - SQLite is single-writer and file-based; backups and the volume must be protected at the host level.
   There is no encryption at rest unless the volume provides it, and `scripts/backup-sqlite.sh`
   produces unencrypted snapshots of every workspace record: restrict directory permissions, encrypt
@@ -128,8 +134,9 @@ Only the latest released minor receives fixes.
 - No file uploads; only receipt URLs are stored, with no scanning surface.
 - The dispatch map depends on public OpenStreetMap tiles. Tile requests disclose IP and approximate
   viewed area to OSM, and availability/rate limits are outside our control.
-- Invite links are copied manually; there is no transactional email delivery, so an invite link is a
-  bearer credential until it expires or is revoked.
+- Transactional email defaults to the metadata-only log transport, so invite and reset links are
+  only actually delivered once a provider gateway is configured. Invite and reset links are bearer
+  credentials until they expire, are used, or are revoked.
 - Access tokens cannot be revoked individually before expiry; logout and refresh-token reuse revoke
   refresh sessions. Keep the TTL short.
 - Leave `TRUST_PROXY` disabled for directly exposed instances. Behind a proxy that is not configured

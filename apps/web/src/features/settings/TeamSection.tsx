@@ -82,6 +82,7 @@ export function TeamSection() {
   const [inviteRole, setInviteRole] = useState<AssignableRole>("MEMBER");
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [inviteUrl, setInviteUrl] = useState("");
+  const [inviteEmailed, setInviteEmailed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [removing, setRemoving] = useState<Member | null>(null);
 
@@ -134,10 +135,13 @@ export function TeamSection() {
       api.workspace.createInvite(input),
     onSuccess: (result) => {
       setInviteUrl(result.inviteUrl);
+      setInviteEmailed(result.emailSent);
       setEmail("");
       setCopied(false);
       setInviteError(null);
-      toast.success("Invite link ready");
+      toast.success(
+        result.emailSent ? "Invite email sent" : "Invite link ready",
+      );
       void queryClient.invalidateQueries({
         queryKey: queryKeys.workspace.invites,
       });
@@ -347,7 +351,7 @@ export function TeamSection() {
               <div>
                 <CardTitle>Invite teammate</CardTitle>
                 <CardDescription className="mt-1">
-                  Generate a single-use link valid for seven days.
+                  Email a single-use link valid for seven days.
                 </CardDescription>
               </div>
             </CardHeader>
@@ -422,6 +426,9 @@ export function TeamSection() {
                     </Button>
                   </div>
                   <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                    {inviteEmailed
+                      ? "The invite email was sent with this link. "
+                      : ""}
                     Share this link with the invitee. It expires in seven days.
                   </p>
                 </div>

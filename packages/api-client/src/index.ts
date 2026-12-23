@@ -5,6 +5,8 @@ import {
   type AssistantBrief,
   type AuditEntry,
   type AuthSession,
+  type ForgotPasswordInput,
+  type ForgotPasswordResponse,
   type MfaChallenge,
   type MfaEmailSent,
   type MfaSetup,
@@ -60,6 +62,7 @@ import {
   type Recommendation,
   type RecommendationKind,
   type RecurrenceFrequency,
+  type ResetPasswordInput,
   type ServiceItem,
   type ServiceUnit,
   type PublicUser,
@@ -259,6 +262,8 @@ const NO_REFRESH_PATHS: Record<string, true> = {
   "/auth/refresh": true,
   "/auth/logout": true,
   "/auth/accept-invite": true,
+  "/auth/forgot-password": true,
+  "/auth/reset-password": true,
   "/auth/website/handoff/preview": true,
   "/auth/website/handoff": true,
 };
@@ -891,6 +896,22 @@ const auth = {
   },
   changePassword: (input: ChangePasswordInput): Promise<void> =>
     execute<void>("/auth/password", { method: "POST", body: input }),
+  forgotPassword: (
+    input: ForgotPasswordInput,
+  ): Promise<ForgotPasswordResponse> =>
+    execute<ForgotPasswordResponse>("/auth/forgot-password", {
+      method: "POST",
+      body: input,
+      skipAuth: true,
+      skipRefresh: true,
+    }),
+  resetPassword: (input: ResetPasswordInput): Promise<void> =>
+    execute<void>("/auth/reset-password", {
+      method: "POST",
+      body: input,
+      skipAuth: true,
+      skipRefresh: true,
+    }),
   websiteHandoffPreview: (code: string): Promise<WebsiteHandoffPreview> =>
     execute<WebsiteHandoffPreview>("/auth/website/handoff/preview", {
       method: "POST",
@@ -957,14 +978,21 @@ const workspace = {
   invites: (): Promise<Invite[]> => execute<Invite[]>("/workspace/invites"),
   createInvite: (
     input: CreateInviteInput,
-  ): Promise<{ invite: Invite; token: string; inviteUrl: string }> =>
-    execute<{ invite: Invite; token: string; inviteUrl: string }>(
-      "/workspace/invites",
-      {
-        method: "POST",
-        body: input,
-      },
-    ),
+  ): Promise<{
+    invite: Invite;
+    token: string;
+    inviteUrl: string;
+    emailSent: boolean;
+  }> =>
+    execute<{
+      invite: Invite;
+      token: string;
+      inviteUrl: string;
+      emailSent: boolean;
+    }>("/workspace/invites", {
+      method: "POST",
+      body: input,
+    }),
   revokeInvite: (id: string): Promise<void> =>
     execute<void>(`/workspace/invites/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -1545,6 +1573,8 @@ export type {
   Expense,
   ExpenseCategory,
   FinanceSummary,
+  ForgotPasswordInput,
+  ForgotPasswordResponse,
   Industry,
   IntelligenceSummary,
   Invite,
@@ -1565,6 +1595,7 @@ export type {
   Recommendation,
   RecommendationKind,
   RecurrenceFrequency,
+  ResetPasswordInput,
   Role,
   SearchResponse,
   ServiceItem,

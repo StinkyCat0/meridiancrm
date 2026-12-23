@@ -100,7 +100,9 @@ export async function buildApp(
   await app.register(rateLimit, {
     max: 600,
     timeWindow: "1 minute",
-    errorResponseBuilder: () => ({
+    errorResponseBuilder: (_request, context) => ({
+      statusCode: context.statusCode,
+      message: "Too many requests. Try again shortly.",
       error: {
         code: "RATE_LIMITED",
         message: "Too many requests. Try again shortly.",

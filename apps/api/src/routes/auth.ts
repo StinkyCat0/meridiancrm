@@ -5,11 +5,13 @@ import {
   ERROR_CODES,
   acceptInviteSchema,
   changePasswordSchema,
+  forgotPasswordSchema,
   loginSchema,
   mfaCodeSchema,
   mfaEmailRequestSchema,
   mfaVerifySchema,
   registerSchema,
+  resetPasswordSchema,
   updateProfileSchema,
   websiteExchangeSchema,
   websiteHandoffPreviewSchema,
@@ -43,6 +45,7 @@ import {
   unauthorized,
 } from "../lib/http.js";
 import { prisma } from "../lib/db.js";
+import { EmailDeliveryError, sendPasswordResetEmail } from "../lib/email.js";
 import {
   MFA_CHALLENGE_TTL_SECONDS,
   MFA_EMAIL_CODE_TTL_SECONDS,
@@ -359,6 +362,8 @@ async function verifyMfaCode(
   }
   return codeOk;
 }
+
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 
 let dummyPasswordHash: Promise<string> | null = null;
 
@@ -1178,6 +1183,168 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         entityId: user.id,
         metadata: { otherSessionsRevoked: true },
       });
+
+      return reply.status(204).send();
+    },
+  );
+
+  app.post(
+    "/auth/forgot-password",
+    {
+      config: { rateLimit: { max: 5, timeWindow: "15 minutes" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Email a single-use password reset link",
+      },
+    },
+    async (request, reply) => {
+      const body = parseOrThrow(forgotPasswordSchema, request.body);
+      const now = new Date();
+      const user = await prisma.user.findUnique({
+        where: { email: body.email },
+        include: {
+          memberships: { orderBy: { createdAt: "asc" }, take: 1 },
+        },
+      });
+
+      if (user) {
+        const token = randomBytes(32).toString("base64url");
+        const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
+        const reset = await prisma.$transaction(async (tx) => {
+          // Keep only the newest link active; older requests become unusable.
+          await tx.passwordResetToken.updateMany({
+            where: { userId: user.id, usedAt: null },
+            data: { usedAt: now },
+          });
+          return tx.passwordResetToken.create({
+            data: {
+              userId: user.id,
+              tokenHash: sha256(token),
+              expiresAt,
+            },
+          });
+        });
+
+        let emailSent = false;
+        try {
+          await sendPasswordResetEmail({
+            to: user.email,
+            name: user.name,
+            resetUrl: `${config.webAppUrl}/reset-password/${token}`,
+            expiresInMinutes: PASSWORD_RESET_TTL_MS / 60_000,
+          });
+          emailSent = true;
+        } catch (error) {
+          await prisma.passwordResetToken
+            .delete({ where: { id: reset.id } })
+            .catch(() => undefined);
+          request.log.warn(
+            {
+              reason:
+                error instanceof EmailDeliveryError ? error.reason : "unknown",
+              status: error instanceof EmailDeliveryError ? error.status : null,
+              tag: "password-reset",
+            },
+            "transactional email delivery failed",
+          );
+        }
+
+        const membership = user.memberships[0];
+        if (membership) {
+          await audit({
+            workspaceId: membership.workspaceId,
+            actorId: user.id,
+            action: "auth.password_reset_requested",
+            entityType: "user",
+            entityId: user.id,
+            metadata: { emailSent },
+          });
+        }
+      }
+
+      // The same response for known and unknown emails avoids disclosing
+      // whether an account exists.
+      return reply.status(200).send({ sent: true as const });
+    },
+  );
+
+  app.post(
+    "/auth/reset-password",
+    {
+      config: { rateLimit: { max: 10, timeWindow: "15 minutes" } },
+      schema: {
+        tags: ["auth"],
+        summary: "Reset a password with a single-use token",
+      },
+    },
+    async (request, reply) => {
+      const body = parseOrThrow(resetPasswordSchema, request.body);
+      const existing = await prisma.passwordResetToken.findUnique({
+        where: { tokenHash: sha256(body.token) },
+        include: {
+          user: {
+            include: {
+              memberships: { orderBy: { createdAt: "asc" }, take: 1 },
+            },
+          },
+        },
+      });
+      if (!existing) throw notFound("Password reset link");
+      if (existing.usedAt) {
+        throw conflict("This password reset link has already been used");
+      }
+      if (existing.expiresAt.getTime() <= Date.now()) {
+        throw new AppError(
+          410,
+          ERROR_CODES.NOT_FOUND,
+          "This password reset link has expired",
+        );
+      }
+
+      const passwordHash = await hashPassword(body.password);
+      const now = new Date();
+      const reset = await prisma.$transaction(async (tx) => {
+        const claim = await tx.passwordResetToken.updateMany({
+          where: {
+            id: existing.id,
+            usedAt: null,
+            expiresAt: { gt: now },
+          },
+          data: { usedAt: now },
+        });
+        if (claim.count !== 1) {
+          throw conflict("This password reset link has already been used");
+        }
+        await tx.user.update({
+          where: { id: existing.userId },
+          data: { passwordHash },
+        });
+        await tx.refreshToken.updateMany({
+          where: { userId: existing.userId, revokedAt: null },
+          data: { revokedAt: now },
+        });
+        await tx.passwordResetToken.updateMany({
+          where: {
+            userId: existing.userId,
+            usedAt: null,
+            id: { not: existing.id },
+          },
+          data: { usedAt: now },
+        });
+        return existing;
+      });
+
+      const membership = reset.user.memberships[0];
+      if (membership) {
+        await audit({
+          workspaceId: membership.workspaceId,
+          actorId: reset.userId,
+          action: "auth.password_reset_completed",
+          entityType: "user",
+          entityId: reset.userId,
+          metadata: { otherSessionsRevoked: true },
+        });
+      }
 
       return reply.status(204).send();
     },

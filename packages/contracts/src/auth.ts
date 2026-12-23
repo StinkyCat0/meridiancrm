@@ -3,15 +3,17 @@ import { BUSINESS_TYPES, ROLES } from "./enums.js";
 import { emailSchema, optionalText, optionalUrl } from "./common.js";
 import type { PublicUser, WorkspaceSummary } from "./entities.js";
 
+export const passwordSchema = z
+  .string()
+  .min(10, "Password must be at least 10 characters")
+  .max(200)
+  .regex(/[a-zA-Z]/, "Password must contain a letter")
+  .regex(/[0-9]/, "Password must contain a number");
+
 export const registerSchema = z.object({
   name: z.string().trim().min(2).max(80),
   email: emailSchema,
-  password: z
-    .string()
-    .min(10, "Password must be at least 10 characters")
-    .max(200)
-    .regex(/[a-zA-Z]/, "Password must contain a letter")
-    .regex(/[0-9]/, "Password must contain a number"),
+  password: passwordSchema,
   workspaceName: z.string().trim().min(2).max(80),
 });
 
@@ -68,6 +70,21 @@ export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1).max(200),
   newPassword: z.string().min(10).max(200),
 });
+
+export const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+
+export interface ForgotPasswordResponse {
+  sent: true;
+}
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(20).max(500),
+  password: passwordSchema,
+});
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 
 export const workspaceUpdateSchema = z.object({
   name: z.string().trim().min(2).max(80).optional(),

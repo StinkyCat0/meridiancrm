@@ -109,6 +109,12 @@ checkout. Required environment secrets:
 - `DEPLOY_SSH_KEY` — private key for the CRM deploy key only
 - `DEPLOY_KNOWN_HOSTS` — pinned host key line for `ssh.pursueeudaimonia.org`
 
+These four values are stored as environment secrets on the repository's `production` environment,
+not as repository-wide secrets. Rotate them in **Settings → Environments → production → Environment
+secrets**; values are never written to Git or deployment logs. The production checkout must have no
+tracked working-tree changes before a merge triggers deployment; stash local tracked WIP first.
+Untracked local files such as notes or design previews do not block deployment.
+
 The host side uses `/home/ssourin/.ssh/meridian-deploy-gateway.sh meridiancrm`, installed from
 `deploy/ci/ssh-deploy-gateway.sh`, with this `authorized_keys` entry:
 

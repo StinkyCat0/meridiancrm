@@ -610,6 +610,12 @@ export default function DashboardPage() {
         }.`}
         actions={
           <>
+            <Link
+              className="mr-2 text-sm text-accent hover:underline"
+              to="/app/vision"
+            >
+              Vision gallery
+            </Link>
             <Button
               variant="secondary"
               onClick={() => navigate("/app/estimates?new=1")}

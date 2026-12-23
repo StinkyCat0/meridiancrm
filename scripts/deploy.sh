@@ -12,6 +12,7 @@
 #   WEB_ROOT           nginx document root (default: /usr/share/nginx/crm.meridianstudios.org)
 #   PM2_NAME           PM2 process name (default: meridian-crm)
 #   API_PORT           loopback API port (default: 4000)
+#   NGINX_CHECK_URL    local nginx check URL (default: http://[::1]/, matching cloudflared localhost)
 #   ALLOW_NON_MAIN     set to 1 to deploy a non-main branch intentionally
 #
 # Safety properties:
@@ -35,6 +36,7 @@ WEB_ROOT="${WEB_ROOT:-/usr/share/nginx/crm.meridianstudios.org}"
 WEB_ROOT="${WEB_ROOT%/}"
 PM2_NAME="${PM2_NAME:-meridian-crm}"
 API_PORT="${API_PORT:-4000}"
+NGINX_CHECK_URL="${NGINX_CHECK_URL:-http://[::1]/}"
 ECOSYSTEM="${ECOSYSTEM:-$ROOT/deploy/pm2/crm.config.cjs}"
 DEPLOY_LOCK="${DEPLOY_LOCK:-$DATA_DIR/deploy.lock}"
 
@@ -264,7 +266,7 @@ if ! rsync -a --delay-updates --chmod=F644,D755 "$STAGE/" "$WEB_ROOT/"; then
 fi
 
 log "Checking nginx serves the new index"
-SERVED_HTML="$(curl --noproxy '*' -fsS --max-time 3 -H 'Host: crm.meridianstudios.org' http://127.0.0.1/ 2>/dev/null || true)"
+SERVED_HTML="$(curl --noproxy '*' -g -fsS --max-time 3 -H 'Host: crm.meridianstudios.org' "$NGINX_CHECK_URL" 2>/dev/null || true)"
 if ! printf '%s' "$SERVED_HTML" | grep -Fq "$EXPECTED_ASSET"; then
   restore_web
   die "nginx did not serve the new entry asset $EXPECTED_ASSET"

@@ -92,10 +92,12 @@ only direct route to the API.
 
 ### Pull-to-deploy hook on the production host
 
-`scripts/deploy.sh` is the repeatable host deploy: it checks for a clean `main`, runs tests and
-typechecks, builds API and web, backs up SQLite safely, applies Prisma migrations, publishes the
-web build while keeping old hashed assets and PWA workbox files, reloads PM2, and verifies both the
-loopback API health and the local nginx-served entry asset. It never edits nginx or uses sudo.
+`scripts/deploy.sh` is the repeatable host deploy: it checks for a clean `main`, runs typechecks
+and builds API and web, backs up SQLite safely, applies Prisma migrations, publishes the web build
+while keeping old hashed assets and PWA workbox files, reloads PM2, and verifies both the loopback
+API health and the local nginx-served entry asset. Full tests are enforced by the required PR
+`Verify` CI job; set `DEPLOY_RUN_TESTS=1` to run them on the host too. It never edits nginx or uses
+sudo.
 
 Enable the local `post-merge` hook only on this production checkout:
 

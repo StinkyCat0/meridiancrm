@@ -48,8 +48,3 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: /language:${{ matrix.language }}
-          # This repository is private without GitHub Advanced Security. Run
-          # CodeQL extraction and queries without uploading SARIF, which
-          # requires GHAS code scanning on private repositories.
-          upload: never
-          upload-database: false

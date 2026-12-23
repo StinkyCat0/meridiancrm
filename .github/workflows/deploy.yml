@@ -1,0 +1,126 @@
+name: Deploy production
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why this deployment is being made
+        required: true
+        type: string
+
+concurrency:
+  group: deploy-production-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to production
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+
+    steps:
+      - name: Validate required deployment configuration
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            if [ -z "$(printenv "$name" || true)" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "::error::Missing required repository/environment secrets: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: Resolve approved main SHA
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+          REASON_INPUT: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          sha="$DISPATCH_SHA"
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            sha="$WORKFLOW_SHA"
+            reason="CI passed on main for $sha"
+          else
+            reason="${REASON_INPUT:-manual deploy}"
+          fi
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not resolve a full deployment commit SHA"
+            exit 1
+          fi
+          printf 'Deploying CRM commit %s (%s)\n' "$sha" "$reason"
+          {
+            echo "DEPLOY_SHA=$sha"
+          } >> "$GITHUB_ENV"
+
+      - name: Install pinned cloudflared
+        run: |
+          set -euo pipefail
+          version="2026.11.0"
+          expected="51f7c68b57ed7269164075d7e789efce5b59355982f06392deeb037d982a51fd"
+          binary="$RUNNER_TEMP/cloudflared"
+          curl -fsSL --retry 3 --retry-delay 5 \
+            -o "$binary" \
+            "https://github.com/cloudflare/cloudflared/releases/download/${version}/cloudflared-linux-amd64"
+          printf '%s  %s\n' "$expected" "$binary" | sha256sum -c -
+          chmod 0755 "$binary"
+          printf '%s\n' "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Configure pinned SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/deploy_key"
+          known="$RUNNER_TEMP/deploy_known_hosts"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$known"
+          chmod 600 "$key" "$known"
+          ssh-keygen -y -f "$key" >/dev/null
+          {
+            echo "DEPLOY_KEY=$key"
+            echo "DEPLOY_KNOWN_HOSTS_FILE=$known"
+          } >> "$GITHUB_ENV"
+
+      - name: Deploy release over restricted SSH
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          ssh_opts=(
+            -i "$DEPLOY_KEY"
+            -o IdentitiesOnly=yes
+            -o BatchMode=yes
+            -o UserKnownHostsFile="$DEPLOY_KNOWN_HOSTS_FILE"
+            -o StrictHostKeyChecking=yes
+            -o "ProxyCommand=cloudflared access ssh --hostname %h"
+            -o ConnectTimeout=15
+            -p 22
+          )
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "deploy $DEPLOY_SHA"

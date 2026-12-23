@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Optional production-host auto-deploy. Installed only by
+# scripts/install-deploy-hook.sh; a normal clone never runs this.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+if [ "$(git config --bool --get meridian.autoDeploy 2>/dev/null || true)" != "true" ]; then
+  exit 0
+fi
+BRANCH="$(git symbolic-ref --short -q HEAD || true)"
+if [ "$BRANCH" != "main" ]; then
+  printf 'auto-deploy skipped: checked out %s, not main\n' "${BRANCH:-detached}" >&2
+  exit 0
+fi
+
+NEW_HEAD="$(git rev-parse HEAD)"
+OLD_HEAD="$(git rev-parse -q --verify ORIG_HEAD 2>/dev/null || true)"
+if [ -n "$OLD_HEAD" ] && [ "$OLD_HEAD" = "$NEW_HEAD" ]; then
+  exit 0
+fi
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  printf 'auto-deploy skipped: tracked working tree changes are present\n' >&2
+  exit 0
+fi
+if [ ! -x "$ROOT/scripts/deploy.sh" ]; then
+  printf 'auto-deploy skipped: scripts/deploy.sh is missing or not executable\n' >&2
+  exit 0
+fi
+
+LOG_DIR="${MERIDIAN_CRM_LOG_DIR:-/home/ssourin/meridian-crm-logs}"
+if mkdir -p "$LOG_DIR" 2>/dev/null && touch "$LOG_DIR/deploy.log" 2>/dev/null; then
+  chmod 700 "$LOG_DIR" 2>/dev/null || true
+  chmod 600 "$LOG_DIR/deploy.log" 2>/dev/null || true
+  printf '[%s] auto-deploy %s triggered by pull\n' "$(date -Is)" "$NEW_HEAD" |
+    tee -a "$LOG_DIR/deploy.log" >&2
+  set +e
+  "$ROOT/scripts/deploy.sh" 2>&1 | tee -a "$LOG_DIR/deploy.log"
+  status=${PIPESTATUS[0]}
+  set -e
+  if [ "$status" -ne 0 ]; then
+    printf 'auto-deploy failed (exit %s); see %s\n' "$status" "$LOG_DIR/deploy.log" >&2
+    exit "$status"
+  fi
+else
+  "$ROOT/scripts/deploy.sh"
+fi

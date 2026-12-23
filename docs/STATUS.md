@@ -44,29 +44,31 @@ estimates, invoices, payments, expenses, logged communications, and automation r
   technician revenue, and top customers.
 - Intelligence: local recommendations, forecast, health, upsells, and assistant brief.
 - Team performance and workload with utilization, ratings, revenue, and margin.
-- Website bridge: secret-gated contact intake into the lead pipeline and optional website-token SSO;
-  see [WEBSITE_INTEGRATION.md](WEBSITE_INTEGRATION.md).
+- Website bridge: secret-gated contact intake into the lead pipeline, optional website-token SSO,
+  one-time login handoff, and an ADMIN-only Studio section for website accounts, inquiries, live
+  chat, billing, demos, and integration health; see [WEBSITE_INTEGRATION.md](WEBSITE_INTEGRATION.md)
+  and [STUDIO_INTEGRATION.md](STUDIO_INTEGRATION.md).
 - Operations dashboard, dashboard analytics, global search, ⌘K/Ctrl+K palette, settings, audit,
   installable PWA, and documented REST API.
 
 ## Verification evidence
 
-Verified on `main` after the website-bridge merges (2026-11-12):
+Verified on `main` after the Studio coupling merges (2026-11-24):
 
-- **API integration tests:** 134 passing across auth, CRM, service operations, communications,
-  dispatch, finance, automations, intelligence, and team suites.
+- **API integration tests:** 148 passing across auth, CRM, service operations, communications,
+  dispatch, finance, automations, intelligence, team, Studio BFF, and website-handoff suites.
 - **Contract tests:** 17 passing (momentum, formatters, route optimization, message drafts, invoice
   rules, scoring).
 - **Typechecks:** `npm run typecheck` clean for API and web, run sequentially as CI does.
 - **Builds:** `@meridian/api` (`tsup`) and `@meridian/web` (`vite build`) both succeed.
 - **Coverage:** `npm run test:coverage` satisfies the configured floor; the merged `main` run
-  reports 82.68% statements and 82.68% lines (statements/branches/functions/lines floors: 20/15/20/20).
+  reports 81.74% statements and 81.74% lines (statements/branches/functions/lines floors: 20/15/20/20).
 - **Formatting:** Prettier check clean across the repository.
 
 CI runs these same gates on every pull request: format check, Prisma client generation and
 migrations, contracts tests, API tests with coverage, sequential API then web typechecks, both
-builds, and artifact upload. A separate workflow runs CodeQL `security-extended`; the Verify job audits production
-dependencies at critical severity and Dependabot keeps updates grouped.
+builds, and artifact upload. A separate workflow runs CodeQL `security-extended`; the Verify job
+audits production dependencies at critical severity and Dependabot keeps updates grouped.
 
 ## Known limits (current)
 
@@ -84,7 +86,7 @@ dependencies at critical severity and Dependabot keeps updates grouped.
 - **Payments are a ledger.** Meridian records receipts and adjustments; it is not a payment
   processor.
 - No email delivery for invites or password resets; invite links are copied manually.
-- No billing, SAML, MFA, or reporting exports yet. Website-token SSO is the only SSO path.
+- No billing, SAML, or reporting exports yet. MFA is email-code based (legacy TOTP codes remain accepted).
 - One workspace per account at a time.
 
 ## Next

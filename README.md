@@ -80,8 +80,8 @@ The live services are in this repository's `main` branch:
 
 Production secrets, the SQLite database, and logs are deliberately not in Git. A collaborator runs
 `npm run db:setup` for a local demo database and never points local work at the host paths above.
-The CRM repository is private under the proprietary license; `KevMarin1` remains a write
-collaborator. Branch protection requires the `Verify` and `Analyze (javascript-typescript)` checks
+The CRM repository is public under the proprietary license; `KevMarin1` has write
+collaboration. Branch protection requires the `Verify` and `Analyze (javascript-typescript)` checks
 and resolved conversations. Use a pull request for every change; do not commit `.env` or
 `crm.env`.
 
@@ -109,7 +109,7 @@ deployments (see `docs/DEPLOYMENT.md`).
 
 For collaboration, clone both `meridian-website` and `meridiancrm`, work on a branch, and use a
 local database (`npm install`, `npm run db:setup`, `npm run dev`). Production data and `crm.env`
-stay on this host, and the CRM repository is private with `KevMarin1` kept as a write collaborator.
+stay on this host, and the CRM repository is public with `KevMarin1` kept as a write collaborator.
 Merge reviewed changes to `main`; the live web build comes from the same `main` commit and the
 deployed asset hash is checked after each deploy.
 

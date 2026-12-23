@@ -3,7 +3,7 @@ import { api, ApiError } from "@meridian/api-client";
 import { registerSchema } from "@meridian/contracts";
 import { AlertCircle } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Field } from "../../components/ui/Field";
@@ -244,6 +244,16 @@ export default function InvitePage() {
         >
           Sign in on the website
         </a>
+      </p>
+
+      <p className="mt-2 text-center text-xs text-muted">
+        Forgot your password?{" "}
+        <Link
+          to="/forgot-password"
+          className="font-medium text-fg underline decoration-border underline-offset-4 transition-colors hover:text-accent hover:decoration-accent/40"
+        >
+          Reset it
+        </Link>
       </p>
     </AuthLayout>
   );

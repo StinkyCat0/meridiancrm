@@ -25,9 +25,10 @@ model User {
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
-  memberships      Membership[]
-  refreshTokens    RefreshToken[]
-  ownedCompanies   Company[]       @relation("CompanyOwner")
+  memberships         Membership[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  ownedCompanies      Company[]       @relation("CompanyOwner")
   ownedContacts    Contact[]       @relation("ContactOwner")
   ownedDeals       Deal[]          @relation("DealOwner")
   ownedActivities  Activity[]      @relation("ActivityOwner")
@@ -101,6 +102,20 @@ model RefreshToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Company {

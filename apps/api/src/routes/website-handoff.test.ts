@@ -106,7 +106,7 @@ describe("POST /auth/website/handoff/preview", () => {
 
     const blocked = await app.inject({
       method: "GET",
-      url: "/api/v1/auth/me",
+      url: "/api/v1/studio/overview",
       headers: { origin: config.websitePublicUrl },
     });
     expect(blocked.statusCode).toBe(403);

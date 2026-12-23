@@ -6,7 +6,7 @@ import {
   type TimelineEntry,
   type TimelineEntryKind,
 } from "@meridian/contracts";
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "../generated/prisma/client";
 import { authenticate, getAuth } from "../lib/auth.js";
 import { prisma } from "../lib/db.js";
 import { notFound, parseOrThrow } from "../lib/http.js";

@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "../generated/prisma/client";
 import { conflict, iso } from "./http.js";
 
 export interface ScheduleConflictInput {

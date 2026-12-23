@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "../generated/prisma/client";
 import type { AssistantBrief, IntelligenceSummary } from "@meridian/contracts";
 import { prisma } from "../lib/db.js";
 import {

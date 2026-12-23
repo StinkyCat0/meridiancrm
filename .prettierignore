@@ -18,3 +18,4 @@ playwright-report/
 .cache/
 *.tsbuildinfo
 package-lock.json
+apps/api/src/generated/

@@ -18,6 +18,7 @@ import {
 import { config } from "../config.js";
 import { audit } from "../lib/audit.js";
 import { authenticate, getAuth, requireRole, sha256 } from "../lib/auth.js";
+import { EmailDeliveryError, sendInviteEmail } from "../lib/email.js";
 import {
   badRequest,
   conflict,
@@ -423,19 +424,50 @@ export async function workspaceRoutes(app: FastifyInstance): Promise<void> {
         include: { invitedBy: true },
       });
 
+      const workspace = await prisma.workspace.findUnique({
+        where: { id: auth.workspaceId },
+        select: { name: true },
+      });
+      if (!workspace) throw notFound("Workspace");
+
+      const inviteUrl = `${config.webAppUrl}/invite/${token}`;
+      let emailSent = false;
+      try {
+        await sendInviteEmail({
+          to: invite.email,
+          workspaceName: workspace.name,
+          inviterName: auth.name,
+          role: invite.role,
+          inviteUrl,
+          expiresAt: invite.expiresAt,
+        });
+        emailSent = true;
+      } catch (error) {
+        request.log.warn(
+          {
+            reason:
+              error instanceof EmailDeliveryError ? error.reason : "unknown",
+            status: error instanceof EmailDeliveryError ? error.status : null,
+            tag: "workspace-invite",
+          },
+          "transactional email delivery failed",
+        );
+      }
+
       await audit({
         workspaceId: auth.workspaceId,
         actorId: auth.userId,
         action: "invite.created",
         entityType: "invite",
         entityId: invite.id,
-        metadata: { email: invite.email, role: invite.role },
+        metadata: { email: invite.email, role: invite.role, emailSent },
       });
 
       return reply.status(201).send({
         invite: toInvite(invite),
         token,
-        inviteUrl: `${config.webAppUrl}/invite/${token}`,
+        inviteUrl,
+        emailSent,
       });
     },
   );

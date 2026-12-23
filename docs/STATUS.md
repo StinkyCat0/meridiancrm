@@ -85,7 +85,9 @@ audits production dependencies at critical severity and Dependabot keeps updates
   disclose the browser IP to OSM; if tiles fail, stops still render without a basemap.
 - **Payments are a ledger.** Meridian records receipts and adjustments; it is not a payment
   processor.
-- No email delivery for invites or password resets; invite links are copied manually.
+- Transactional email defaults to a metadata-only log transport; configure `EMAIL_PROVIDER`,
+  `EMAIL_API_URL`, `EMAIL_API_KEY`, and `EMAIL_FROM` for invite and password-reset delivery. Invite
+  links remain available for manual copy.
 - No billing, SAML, or reporting exports yet. MFA is email-code based (legacy TOTP codes remain accepted).
 - One workspace per account at a time.
 

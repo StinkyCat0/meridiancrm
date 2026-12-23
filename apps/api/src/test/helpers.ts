@@ -26,6 +26,7 @@ const DELETE_ORDER = [
   "Stage",
   "Pipeline",
   "Invite",
+  "PasswordResetToken",
   "AuditLog",
   "RefreshToken",
   "Membership",

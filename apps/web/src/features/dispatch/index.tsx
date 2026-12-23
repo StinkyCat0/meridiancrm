@@ -283,34 +283,143 @@ export default function DispatchPage() {
         </div>
       </Card>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatCard
-          label="Jobs"
-          value={stats ? stats.total : "—"}
-          hint={
-            board ? formatDate(dateFromKey(board.date), "MMM d") : undefined
-          }
-          icon={<ClipboardList />}
-        />
-        <StatCard
-          label="Unassigned"
-          value={stats ? stats.unassigned : "—"}
-          hint="Waiting for a technician"
-          icon={<UserRoundX />}
-        />
-        <StatCard
-          label="In progress"
-          value={stats ? stats.inProgress : "—"}
-          hint="On site now"
-          icon={<LoaderCircle />}
-        />
-        <StatCard
-          label="Completed"
-          value={stats ? stats.completed : "—"}
-          hint="Closed today"
-          icon={<CheckCircle2 />}
-        />
-      </div>
+      {board ? (
+        <p className="text-xs text-muted">
+          <span className="num text-fg">{totalJobs}</span> assigned ·{" "}
+          <span className="num text-fg">{board.unassigned.length}</span>{" "}
+          unscheduled
+        </p>
+      ) : null}
+
+      {boardQuery.isPending ? (
+        <BoardSkeleton />
+      ) : boardQuery.isError ? (
+        <Card className="p-6">
+          <div className="flex flex-col items-center text-center">
+            <span className="flex size-11 items-center justify-center rounded-full border border-danger/30 bg-danger/10 text-danger">
+              <AlertTriangle className="size-5" aria-hidden="true" />
+            </span>
+            <p className="mt-3 text-sm font-medium text-fg">
+              Could not load the dispatch board.
+            </p>
+            <p className="mt-1 max-w-sm text-sm leading-relaxed text-muted">
+              {apiErrorMessage(boardQuery.error)}
+            </p>
+            <Button
+              variant="secondary"
+              className="mt-4"
+              onClick={() => void boardQuery.refetch()}
+            >
+              Try again
+            </Button>
+          </div>
+        </Card>
+      ) : board ? (
+        totalJobs === 0 ? (
+          <EmptyState
+            icon={<Clock />}
+            title={`Nothing scheduled for ${formatDate(dateFromKey(board.date), "EEEE, MMM d")}.`}
+            description="Pick another day or open the schedule to book a job."
+            action={
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  setDateKey(new Date().toISOString().slice(0, 10))
+                }
+              >
+                Go to today
+              </Button>
+            }
+          />
+        ) : (
+          <div
+            className="flex snap-x gap-3 overflow-x-auto pb-2"
+            role="region"
+            aria-label="Dispatch board"
+          >
+            <DispatchLane
+              title="Unassigned"
+              subtitle={`${board.unassigned.length} waiting`}
+              icon={<UserRoundX className="size-4" aria-hidden="true" />}
+              jobs={board.unassigned}
+              selected={selected}
+              onToggle={toggleSelected}
+              onOpen={setDetailJob}
+            />
+            {lanes.map((technician) => (
+              <TechnicianLane
+                key={technician.user.id}
+                technician={technician}
+                selected={selected}
+                onToggle={toggleSelected}
+                onOpen={setDetailJob}
+                onRoute={() => setRouteAssigneeId(technician.user.id)}
+              />
+            ))}
+          </div>
+        )
+      ) : null}
+
+      {assignError ? (
+        <p
+          role="alert"
+          className="rounded-input border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger"
+        >
+          {assignError}
+        </p>
+      ) : null}
+
+      {selected.size > 0 ? (
+        <Card className="flex flex-col gap-3 border-accent/30 p-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm text-fg" aria-live="polite">
+            <span className="num text-accent">{selected.size}</span> job
+            {selected.size === 1 ? "" : "s"} selected
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={assignChoice}
+              aria-label="Technician to assign selected jobs"
+              onChange={(event) => {
+                setAssignChoice(event.target.value);
+                setAssignError(null);
+              }}
+              className="w-full sm:w-[200px]"
+            >
+              <option value="">Choose technician</option>
+              {technicianOptions.map((technician) => (
+                <option key={technician.id} value={technician.id}>
+                  {technician.name}
+                </option>
+              ))}
+            </Select>
+            <Button
+              variant="primary"
+              disabled={!assignChoice || assignMutation.isPending}
+              loading={assignMutation.isPending}
+              onClick={() => runAssign(assignChoice)}
+            >
+              Assign
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={selected.size === 0 || assignMutation.isPending}
+              loading={assignMutation.isPending}
+              onClick={() => runAssign(null)}
+            >
+              Unassign
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setSelected(new Set());
+                setAssignError(null);
+              }}
+            >
+              Clear
+            </Button>
+          </div>
+        </Card>
+      ) : null}
 
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:items-start">
         <Card className="p-3">
@@ -433,135 +542,6 @@ export default function DispatchPage() {
           </ul>
         </Card>
       </div>
-
-      {selected.size > 0 ? (
-        <Card className="flex flex-col gap-3 border-accent/30 p-3 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-sm text-fg" aria-live="polite">
-            <span className="num text-accent">{selected.size}</span> job
-            {selected.size === 1 ? "" : "s"} selected
-          </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={assignChoice}
-              aria-label="Technician to assign selected jobs"
-              onChange={(event) => {
-                setAssignChoice(event.target.value);
-                setAssignError(null);
-              }}
-              className="w-full sm:w-[200px]"
-            >
-              <option value="">Choose technician</option>
-              {technicianOptions.map((technician) => (
-                <option key={technician.id} value={technician.id}>
-                  {technician.name}
-                </option>
-              ))}
-            </Select>
-            <Button
-              variant="primary"
-              disabled={!assignChoice || assignMutation.isPending}
-              loading={assignMutation.isPending}
-              onClick={() => runAssign(assignChoice)}
-            >
-              Assign
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={assignMutation.isPending}
-              onClick={() => runAssign(null)}
-            >
-              Unassign
-            </Button>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setSelected(new Set());
-                setAssignError(null);
-              }}
-            >
-              Clear
-            </Button>
-          </div>
-        </Card>
-      ) : null}
-
-      {assignError ? (
-        <p
-          role="alert"
-          className="rounded-input border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger"
-        >
-          {assignError}
-        </p>
-      ) : null}
-
-      {boardQuery.isPending ? (
-        <BoardSkeleton />
-      ) : boardQuery.isError ? (
-        <Card className="p-6">
-          <div className="flex flex-col items-center text-center">
-            <span className="flex size-11 items-center justify-center rounded-full border border-danger/30 bg-danger/10 text-danger">
-              <AlertTriangle className="size-5" aria-hidden="true" />
-            </span>
-            <p className="mt-3 text-sm font-medium text-fg">
-              Could not load the dispatch board.
-            </p>
-            <p className="mt-1 max-w-sm text-sm leading-relaxed text-muted">
-              {apiErrorMessage(boardQuery.error)}
-            </p>
-            <Button
-              variant="secondary"
-              className="mt-4"
-              onClick={() => void boardQuery.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
-        </Card>
-      ) : board ? (
-        totalJobs === 0 ? (
-          <EmptyState
-            icon={<Clock />}
-            title={`Nothing scheduled for ${formatDate(dateFromKey(board.date), "EEEE, MMM d")}.`}
-            description="Pick another day or open the schedule to book a job."
-            action={
-              <Button
-                variant="secondary"
-                onClick={() =>
-                  setDateKey(new Date().toISOString().slice(0, 10))
-                }
-              >
-                Go to today
-              </Button>
-            }
-          />
-        ) : (
-          <div
-            className="flex snap-x gap-3 overflow-x-auto pb-2"
-            role="region"
-            aria-label="Dispatch board"
-          >
-            <DispatchLane
-              title="Unassigned"
-              subtitle={`${board.unassigned.length} waiting`}
-              icon={<UserRoundX className="size-4" aria-hidden="true" />}
-              jobs={board.unassigned}
-              selected={selected}
-              onToggle={toggleSelected}
-              onOpen={setDetailJob}
-            />
-            {lanes.map((technician) => (
-              <TechnicianLane
-                key={technician.user.id}
-                technician={technician}
-                selected={selected}
-                onToggle={toggleSelected}
-                onOpen={setDetailJob}
-                onRoute={() => setRouteAssigneeId(technician.user.id)}
-              />
-            ))}
-          </div>
-        )
-      ) : null}
 
       {detailJob ? (
         <JobQuickDetail job={detailJob} onClose={() => setDetailJob(null)} />

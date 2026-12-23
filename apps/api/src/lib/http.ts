@@ -37,6 +37,13 @@ export const notFound = (entity = "Resource") =>
 export const conflict = (message: string, details?: unknown) =>
   new AppError(409, ERROR_CODES.CONFLICT, message, details);
 
+export const payloadTooLarge = (message = "The uploaded file is too large") =>
+  new AppError(413, ERROR_CODES.PAYLOAD_TOO_LARGE, message);
+
+export const serviceUnavailable = (
+  message = "Service temporarily unavailable",
+) => new AppError(503, ERROR_CODES.SERVICE_UNAVAILABLE, message);
+
 export function parseOrThrow<S extends ZodTypeAny>(
   schema: S,
   value: unknown,

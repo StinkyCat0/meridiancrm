@@ -5,7 +5,9 @@ import { Toaster } from "sonner";
 import { AppShell } from "./components/layout/AppShell";
 import { ProtectedRoute } from "./components/layout/ProtectedRoute";
 import { Skeleton } from "./components/ui/Skeleton";
+import ForgotPasswordPage from "./features/auth/ForgotPasswordPage";
 import InvitePage from "./features/auth/InvitePage";
+import ResetPasswordPage from "./features/auth/ResetPasswordPage";
 import WebsiteHandoffPage from "./features/auth/WebsiteHandoffPage";
 import WebsiteRedirect from "./features/auth/WebsiteRedirect";
 import StudioAccessNotice from "./features/studio/StudioAccessNotice";
@@ -73,6 +75,11 @@ export default function App() {
             <Route
               path="/register"
               element={<WebsiteRedirect destination="register" />}
+            />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route
+              path="/reset-password/:token"
+              element={<ResetPasswordPage />}
             />
             <Route path="/invite/:token" element={<InvitePage />} />
 

@@ -19,6 +19,7 @@ playwright-report/
 .cache/
 *.tsbuildinfo
 apps/api/src/generated/
+apps/api/storage/
 
 *.db-wal
 *.db-shm

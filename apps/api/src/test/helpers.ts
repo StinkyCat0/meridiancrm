@@ -7,6 +7,7 @@ export async function createTestApp(): Promise<FastifyInstance> {
 }
 
 const DELETE_ORDER = [
+  "Attachment",
   "Payment",
   "Expense",
   "Communication",
@@ -25,6 +26,7 @@ const DELETE_ORDER = [
   "Stage",
   "Pipeline",
   "Invite",
+  "PasswordResetToken",
   "AuditLog",
   "RefreshToken",
   "Membership",

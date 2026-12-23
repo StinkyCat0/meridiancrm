@@ -7,6 +7,7 @@ export * from "./insights.js";
 export * from "./momentum.js";
 export * from "./communications.js";
 export * from "./finance.js";
+export * from "./attachments.js";
 export * from "./dispatch.js";
 export * from "./automation.js";
 export * from "./intelligence.js";

@@ -3,8 +3,11 @@ import {
   type ActivityType,
   type AgingSummary,
   type AssistantBrief,
+  type Attachment,
   type AuditEntry,
   type AuthSession,
+  type ForgotPasswordInput,
+  type ForgotPasswordResponse,
   type MfaChallenge,
   type MfaEmailSent,
   type MfaSetup,
@@ -60,6 +63,7 @@ import {
   type Recommendation,
   type RecommendationKind,
   type RecurrenceFrequency,
+  type ResetPasswordInput,
   type ServiceItem,
   type ServiceUnit,
   type PublicUser,
@@ -219,6 +223,7 @@ type QueryInput = URLSearchParams | object;
 interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   body?: unknown;
+  formData?: FormData;
   query?: QueryInput;
   signal?: AbortSignal;
   skipAuth?: boolean;
@@ -259,6 +264,8 @@ const NO_REFRESH_PATHS: Record<string, true> = {
   "/auth/refresh": true,
   "/auth/logout": true,
   "/auth/accept-invite": true,
+  "/auth/forgot-password": true,
+  "/auth/reset-password": true,
   "/auth/website/handoff/preview": true,
   "/auth/website/handoff": true,
 };
@@ -269,7 +276,7 @@ async function sendRequest(
   accept: string,
 ): Promise<Response> {
   const headers = new Headers({ Accept: accept });
-  if (options.body !== undefined)
+  if (options.body !== undefined && options.formData === undefined)
     headers.set("Content-Type", "application/json");
   if (!options.skipAuth && accessToken)
     headers.set("Authorization", `Bearer ${accessToken}`);
@@ -279,7 +286,11 @@ async function sendRequest(
     headers,
     credentials: "include",
   };
-  if (options.body !== undefined) init.body = JSON.stringify(options.body);
+  if (options.formData !== undefined) {
+    init.body = options.formData;
+  } else if (options.body !== undefined) {
+    init.body = JSON.stringify(options.body);
+  }
   if (options.signal) init.signal = options.signal;
 
   let response: Response;
@@ -891,6 +902,22 @@ const auth = {
   },
   changePassword: (input: ChangePasswordInput): Promise<void> =>
     execute<void>("/auth/password", { method: "POST", body: input }),
+  forgotPassword: (
+    input: ForgotPasswordInput,
+  ): Promise<ForgotPasswordResponse> =>
+    execute<ForgotPasswordResponse>("/auth/forgot-password", {
+      method: "POST",
+      body: input,
+      skipAuth: true,
+      skipRefresh: true,
+    }),
+  resetPassword: (input: ResetPasswordInput): Promise<void> =>
+    execute<void>("/auth/reset-password", {
+      method: "POST",
+      body: input,
+      skipAuth: true,
+      skipRefresh: true,
+    }),
   websiteHandoffPreview: (code: string): Promise<WebsiteHandoffPreview> =>
     execute<WebsiteHandoffPreview>("/auth/website/handoff/preview", {
       method: "POST",
@@ -957,14 +984,21 @@ const workspace = {
   invites: (): Promise<Invite[]> => execute<Invite[]>("/workspace/invites"),
   createInvite: (
     input: CreateInviteInput,
-  ): Promise<{ invite: Invite; token: string; inviteUrl: string }> =>
-    execute<{ invite: Invite; token: string; inviteUrl: string }>(
-      "/workspace/invites",
-      {
-        method: "POST",
-        body: input,
-      },
-    ),
+  ): Promise<{
+    invite: Invite;
+    token: string;
+    inviteUrl: string;
+    emailSent: boolean;
+  }> =>
+    execute<{
+      invite: Invite;
+      token: string;
+      inviteUrl: string;
+      emailSent: boolean;
+    }>("/workspace/invites", {
+      method: "POST",
+      body: input,
+    }),
   revokeInvite: (id: string): Promise<void> =>
     execute<void>(`/workspace/invites/${encodeURIComponent(id)}`, {
       method: "DELETE",
@@ -1294,6 +1328,56 @@ const finance = {
     }),
 };
 
+function attachmentFilename(file: Blob): string {
+  if ("name" in file && typeof file.name === "string" && file.name.trim()) {
+    return file.name.trim();
+  }
+  return "attachment";
+}
+
+function toAttachmentForm(file: Blob, filename?: string): FormData {
+  const form = new FormData();
+  form.append("file", file, filename?.trim() || attachmentFilename(file));
+  return form;
+}
+
+const attachments = {
+  listForExpense: (expenseId: string): Promise<Attachment[]> =>
+    execute<Attachment[]>(
+      `/finance/expenses/${encodeURIComponent(expenseId)}/attachments`,
+    ),
+  uploadForExpense: (
+    expenseId: string,
+    file: Blob,
+    filename?: string,
+  ): Promise<Attachment> =>
+    execute<Attachment>(
+      `/finance/expenses/${encodeURIComponent(expenseId)}/attachments`,
+      { method: "POST", formData: toAttachmentForm(file, filename) },
+    ),
+  deleteForExpense: (expenseId: string, attachmentId: string): Promise<void> =>
+    execute<void>(
+      `/finance/expenses/${encodeURIComponent(expenseId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      { method: "DELETE" },
+    ),
+  listForJob: (jobId: string): Promise<Attachment[]> =>
+    execute<Attachment[]>(`/jobs/${encodeURIComponent(jobId)}/attachments`),
+  uploadForJob: (
+    jobId: string,
+    file: Blob,
+    filename?: string,
+  ): Promise<Attachment> =>
+    execute<Attachment>(`/jobs/${encodeURIComponent(jobId)}/attachments`, {
+      method: "POST",
+      formData: toAttachmentForm(file, filename),
+    }),
+  deleteForJob: (jobId: string, attachmentId: string): Promise<void> =>
+    execute<void>(
+      `/jobs/${encodeURIComponent(jobId)}/attachments/${encodeURIComponent(attachmentId)}`,
+      { method: "DELETE" },
+    ),
+};
+
 const exportsApi = {
   invoices: (query?: InvoiceExportQuery): Promise<Blob> =>
     executeBlob("/exports/invoices.csv", { query }),
@@ -1493,6 +1577,7 @@ export const api = {
   communications,
   dispatch,
   finance,
+  attachments,
   exports: exportsApi,
   automations,
   intelligence,
@@ -1509,6 +1594,7 @@ export type {
   ActivityType,
   AgingSummary,
   AssistantBrief,
+  Attachment,
   AuditEntry,
   AuthSession,
   MfaChallenge,
@@ -1545,6 +1631,8 @@ export type {
   Expense,
   ExpenseCategory,
   FinanceSummary,
+  ForgotPasswordInput,
+  ForgotPasswordResponse,
   Industry,
   IntelligenceSummary,
   Invite,
@@ -1565,6 +1653,7 @@ export type {
   Recommendation,
   RecommendationKind,
   RecurrenceFrequency,
+  ResetPasswordInput,
   Role,
   SearchResponse,
   ServiceItem,

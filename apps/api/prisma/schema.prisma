@@ -25,9 +25,10 @@ model User {
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
-  memberships      Membership[]
-  refreshTokens    RefreshToken[]
-  ownedCompanies   Company[]       @relation("CompanyOwner")
+  memberships         Membership[]
+  refreshTokens       RefreshToken[]
+  passwordResetTokens PasswordResetToken[]
+  ownedCompanies      Company[]       @relation("CompanyOwner")
   ownedContacts    Contact[]       @relation("ContactOwner")
   ownedDeals       Deal[]          @relation("DealOwner")
   ownedActivities  Activity[]      @relation("ActivityOwner")
@@ -39,6 +40,7 @@ model User {
   communications   Communication[] @relation("CommunicationAuthor")
   expenses         Expense[]       @relation("ExpenseOwner")
   paymentsRecorded Payment[]       @relation("PaymentRecorder")
+  uploadedAttachments Attachment[] @relation("AttachmentUploader")
 }
 
 model Workspace {
@@ -73,6 +75,7 @@ model Workspace {
   automationRules  AutomationRule[]
   automationRuns   AutomationRun[]
   documentCounters DocumentCounter[]
+  attachments      Attachment[]
 }
 
 model Membership {
@@ -101,6 +104,20 @@ model RefreshToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Company {
@@ -425,6 +442,7 @@ model Job {
   estimates      Estimate[]
   communications Communication[]
   expenses       Expense[]
+  attachments    Attachment[]
 
   @@unique([workspaceId, number])
   @@index([workspaceId, status])
@@ -602,10 +620,34 @@ model Expense {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   job       Job?      @relation(fields: [jobId], references: [id], onDelete: SetNull)
   user      User?     @relation("ExpenseOwner", fields: [userId], references: [id], onDelete: SetNull)
+  attachments Attachment[]
 
   @@index([workspaceId, incurredAt])
   @@index([workspaceId, category])
   @@index([jobId])
+}
+
+model Attachment {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  expenseId    String?
+  jobId        String?
+  filename     String
+  storageKey   String   @unique
+  mimeType     String
+  sizeBytes    Int
+  sha256       String
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  expense    Expense?  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  job        Job?      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  uploadedBy User?     @relation("AttachmentUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, expenseId])
+  @@index([workspaceId, jobId])
+  @@index([workspaceId, createdAt])
 }
 
 model Communication {

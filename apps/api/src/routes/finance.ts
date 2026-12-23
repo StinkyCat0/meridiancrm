@@ -24,6 +24,7 @@ import {
 } from "@meridian/contracts";
 import type { Prisma } from "../generated/prisma/client";
 import { authenticate, getAuth, requireRole } from "../lib/auth.js";
+import { deleteAttachmentFiles } from "../lib/attachments.js";
 import { audit } from "../lib/audit.js";
 import { prisma } from "../lib/db.js";
 import {
@@ -1015,7 +1016,12 @@ export async function financeRoutes(app: FastifyInstance): Promise<void> {
       });
       if (!existing) throw notFound("Expense");
 
+      const attachments = await prisma.attachment.findMany({
+        where: { workspaceId: auth.workspaceId, expenseId: existing.id },
+        select: { storageKey: true },
+      });
       await prisma.expense.delete({ where: { id: existing.id } });
+      await deleteAttachmentFiles(attachments.map((row) => row.storageKey));
 
       await audit({
         workspaceId: auth.workspaceId,

@@ -162,6 +162,11 @@ model Contact {
   estimates      Estimate[]
   communications Communication[]
 
+  // Case-insensitive email uniqueness per workspace (where email is not null)
+  // is enforced by the partial expression unique index
+  // "Contact_workspaceId_lower_email_key" in migration
+  // 20261222120000_unique_contact_email. Prisma's schema language cannot declare
+  // expression or partial indexes, so the guarantee lives in migration SQL.
   @@index([workspaceId, archived])
   @@index([workspaceId, email])
   @@index([workspaceId, lastName])

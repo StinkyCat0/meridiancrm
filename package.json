@@ -35,7 +35,7 @@
   "devDependencies": {
     "@vitest/coverage-v8": "^4.1.12",
     "concurrently": "^9.1.2",
-    "prettier": "^3.4.2",
+    "prettier": "^3.10.3",
     "typescript": "^5.7.3"
   },
   "allowScripts": {

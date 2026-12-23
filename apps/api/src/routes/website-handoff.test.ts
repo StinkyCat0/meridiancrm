@@ -90,6 +90,28 @@ afterEach(() => {
 });
 
 describe("POST /auth/website/handoff/preview", () => {
+  it("allows the website origin only for handoff and MFA auth endpoints", async () => {
+    const preflight = await app.inject({
+      method: "OPTIONS",
+      url: "/api/v1/auth/website/handoff",
+      headers: {
+        origin: config.websitePublicUrl,
+        "access-control-request-method": "POST",
+        "access-control-request-headers": "content-type",
+      },
+    });
+    expect(preflight.headers["access-control-allow-origin"]).toBe(
+      config.websitePublicUrl,
+    );
+
+    const blocked = await app.inject({
+      method: "GET",
+      url: "/api/v1/auth/me",
+      headers: { origin: config.websitePublicUrl },
+    });
+    expect(blocked.statusCode).toBe(403);
+  });
+
   it("inspects the code through the website API", async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse(previewPayload));
 

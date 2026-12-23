@@ -94,10 +94,34 @@ export async function buildApp(
     contentSecurityPolicy: false,
     crossOriginResourcePolicy: { policy: "cross-origin" },
   });
+  const corsOrigins = new Set(config.corsOrigins);
+  if (config.websitePublicUrl) corsOrigins.add(config.websitePublicUrl);
   await app.register(cors, {
-    origin: config.corsOrigins,
+    origin: [...corsOrigins],
     credentials: true,
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+  });
+  const websiteAuthPaths: Record<string, true> = {
+    "/api/v1/auth/website/handoff": true,
+    "/api/v1/auth/mfa/verify": true,
+    "/api/v1/auth/refresh": true,
+  };
+  app.addHook("onRequest", async (request, reply) => {
+    if (
+      request.method === "OPTIONS" ||
+      request.headers.origin !== config.websitePublicUrl
+    ) {
+      return;
+    }
+    const path = request.url.split("?")[0] ?? "";
+    if (!websiteAuthPaths[path]) {
+      return reply.status(403).send({
+        error: {
+          code: "FORBIDDEN",
+          message: "This origin is only allowed to use website login endpoints",
+        },
+      });
+    }
   });
   await app.register(cookie);
   await app.register(rateLimit, {

@@ -1,13 +1,17 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import {
   ERROR_CODES,
+  websiteAccountProvisionSchema,
   websiteIntakeSchema,
+  type WebsiteAccountProvisionResponse,
   type WebsiteIntakeResponse,
 } from "@meridian/contracts";
 import { config } from "../config.js";
+import { hashPassword } from "../lib/auth.js";
 import { prisma } from "../lib/db.js";
 import { AppError, parseOrThrow, unauthorized } from "../lib/http.js";
+import { STAGE_SEEDS, uniqueSlug } from "./auth.js";
 
 const serviceUnavailable = (message: string) =>
   new AppError(503, ERROR_CODES.SERVICE_UNAVAILABLE, message);
@@ -186,6 +190,122 @@ export async function publicRoutes(app: FastifyInstance): Promise<void> {
 
       const body: WebsiteIntakeResponse = { id: deal.id };
       return reply.status(201).send(body);
+    },
+  );
+
+  app.post(
+    "/public/website-account",
+    {
+      config: { rateLimit: { max: 30, timeWindow: "1 hour" } },
+      schema: {
+        tags: ["public"],
+        summary: "Provision a CRM workspace for a verified website account",
+      },
+    },
+    async (request, reply) => {
+      const expectedToken = config.websiteStudioToken;
+      if (!expectedToken) {
+        throw serviceUnavailable(
+          "Website account provisioning is not configured",
+        );
+      }
+
+      const header = request.headers["x-meridian-studio-token"];
+      const presented = Array.isArray(header) ? header[0] : header;
+      if (!presented || !secretMatches(presented, expectedToken)) {
+        throw unauthorized("Invalid website studio token");
+      }
+
+      const input = parseOrThrow(websiteAccountProvisionSchema, request.body);
+      const email = input.email.trim().toLowerCase();
+
+      // Hash before the write transaction so scrypt does not hold SQLite's writer lock.
+      const knownUser = await prisma.user.findUnique({
+        where: { email },
+        select: { id: true },
+      });
+      let precomputedHash: string | null = knownUser
+        ? null
+        : await hashPassword(randomBytes(32).toString("hex"));
+
+      const result = await prisma.$transaction(async (tx) => {
+        const existing = await tx.user.findUnique({
+          where: { email },
+          include: {
+            memberships: {
+              include: { workspace: true },
+              orderBy: { createdAt: "asc" },
+              take: 1,
+            },
+          },
+        });
+        const membership = existing?.memberships[0];
+        if (existing && membership) {
+          return {
+            created: false,
+            user: existing,
+            workspace: membership.workspace,
+          };
+        }
+
+        let user: { id: string; email: string } | null = existing
+          ? { id: existing.id, email: existing.email }
+          : null;
+        if (!user) {
+          const passwordHash =
+            precomputedHash ??
+            (await hashPassword(randomBytes(32).toString("hex")));
+          precomputedHash = null;
+          const createdUser = await tx.user.create({
+            data: { email, name: input.name, passwordHash },
+          });
+          user = { id: createdUser.id, email: createdUser.email };
+        }
+        if (!user) throw new Error("User provisioning failed");
+
+        const slug = await uniqueSlug(input.workspaceName, tx);
+        const workspace = await tx.workspace.create({
+          data: { name: input.workspaceName, slug, currency: "USD" },
+        });
+        await tx.membership.create({
+          data: { userId: user.id, workspaceId: workspace.id, role: "OWNER" },
+        });
+        await tx.pipeline.create({
+          data: {
+            workspaceId: workspace.id,
+            name: "Growth",
+            isDefault: true,
+            stages: { create: STAGE_SEEDS.map((stage) => ({ ...stage })) },
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            workspaceId: workspace.id,
+            actorId: user.id,
+            action: "workspace.created",
+            entityType: "workspace",
+            entityId: workspace.id,
+            metadata: JSON.stringify({
+              name: workspace.name,
+              slug: workspace.slug,
+            }),
+          },
+        });
+
+        return { created: true, user, workspace };
+      });
+
+      const body: WebsiteAccountProvisionResponse = {
+        created: result.created,
+        user: { id: result.user.id, email: result.user.email },
+        workspace: {
+          id: result.workspace.id,
+          name: result.workspace.name,
+          slug: result.workspace.slug,
+        },
+        role: "OWNER",
+      };
+      return reply.status(result.created ? 201 : 200).send(body);
     },
   );
 }

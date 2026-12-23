@@ -2,11 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   ArrowRight,
+  Building2,
   CalendarDays,
   Check,
   CircleDollarSign,
   ClipboardList,
   Loader2,
+  Mail,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -56,7 +58,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { StatCard, type StatTrend } from "../../components/ui/StatCard";
-import { useAuth } from "../../lib/auth";
+import { RequireRole, useAuth } from "../../lib/auth";
 import { queryKeys } from "../../lib/query";
 import { cn, formatDate, formatMoney, relativeTime } from "../../lib/utils";
 import { ActivityMixCard, RevenueChartCard, StageChartCard } from "./charts";
@@ -867,6 +869,98 @@ function PipelineSkeleton() {
   );
 }
 
+function StudioShortcutCard() {
+  const overviewQuery = useQuery({
+    queryKey: queryKeys.studio.overview,
+    queryFn: () => api.studio.overview(),
+    staleTime: 60_000,
+  });
+  const overview = overviewQuery.data;
+
+  const openStudio = (
+    <Link
+      to="/app/studio"
+      className="inline-flex items-center gap-1.5 text-xs font-medium text-accent transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+    >
+      Open Studio
+      <ArrowRight className="size-3.5" aria-hidden="true" />
+    </Link>
+  );
+
+  if (overviewQuery.isPending) return <Skeleton className="h-32" />;
+
+  if (overviewQuery.isError || !overview) {
+    return (
+      <Link
+        to="/app/studio"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-border bg-surface p-4 text-xs text-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        <span>Studio metrics unavailable — open Studio</span>
+        <ArrowRight className="size-3.5" aria-hidden="true" />
+      </Link>
+    );
+  }
+
+  const metrics = [
+    {
+      label: "Website accounts",
+      value: overview.accounts.total,
+      hint: `${overview.accounts.active} active`,
+      icon: <Building2 />,
+    },
+    {
+      label: "New inquiries",
+      value: overview.inquiries.new,
+      hint: `${overview.inquiries.last7Days} in the last 7 days`,
+      icon: <Mail />,
+    },
+    {
+      label: "Chat messages",
+      value: overview.chat.messages7Days,
+      hint: `${overview.chat.rooms} rooms`,
+      icon: <MessageSquare />,
+    },
+  ];
+
+  return (
+    <Card>
+      <CardHeader className="border-b border-border">
+        <div>
+          <CardTitle>Studio</CardTitle>
+          <CardDescription>
+            Public website accounts, inquiries and chat at a glance.
+          </CardDescription>
+        </div>
+        {openStudio}
+      </CardHeader>
+      <CardContent>
+        <dl className="grid gap-3 sm:grid-cols-3">
+          {metrics.map((metric) => (
+            <div
+              key={metric.label}
+              className="flex items-start gap-3 rounded-input border border-border bg-surface-2/40 px-3 py-2.5"
+            >
+              <span
+                className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-input border border-border bg-surface-2 text-muted [&_svg]:size-4"
+                aria-hidden="true"
+              >
+                {metric.icon}
+              </span>
+              <div className="min-w-0">
+                <dt className="label-micro">{metric.label}</dt>
+                <dd className="num mt-0.5 text-xl font-light text-fg">
+                  {metric.value}
+                </dd>
+                <dd className="mt-0.5 text-xs text-muted">{metric.hint}</dd>
+              </div>
+            </div>
+          ))}
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function DashboardPage() {
   const { workspace } = useAuth();
   const navigate = useNavigate();
@@ -1142,6 +1236,10 @@ export default function DashboardPage() {
           </>
         ) : null}
       </section>
+
+      <RequireRole minimum="ADMIN">
+        <StudioShortcutCard />
+      </RequireRole>
     </div>
   );
 }

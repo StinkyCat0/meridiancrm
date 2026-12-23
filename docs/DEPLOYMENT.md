@@ -1,8 +1,11 @@
 # Deployment
 
-Current supported scope is **local development and a single machine**. Nothing in this repository is
-deployed by the project; the Docker and Compose files describe how to run it yourself. Multi-instance
-and managed-database deployments are not supported yet (see the SQLite caveat).
+Current supported scope is **local development and a single machine**. The `deploy/` directory holds
+PM2 and nginx configuration for the same-host production setup described below. CI verifies `main`
+and a separate GitHub Actions deploy workflow updates production over restricted SSH after CI
+passes. Pending Prisma migrations fail closed before the live service, web files, or SQLite
+database are changed. The Docker and Compose files describe an alternative self-hosted run.
+Multi-instance and managed-database deployments are not supported yet (see the SQLite caveat).
 
 ## Local development
 
@@ -15,6 +18,164 @@ npm run dev
 
 Web on http://localhost:5173, API on http://localhost:4000, docs on http://localhost:4000/docs.
 Prisma client generation, migrations, and the demo seed run through `npm run db:setup`.
+
+## Production: same host with PM2 and nginx
+
+The `crm.meridianstudios.org` deployment runs the compiled API under PM2 and serves the built SPA
+from nginx. Both listen only on loopback (`127.0.0.1`); a TLS terminator such as a Cloudflare Tunnel
+is the only public entry point. Never bind the API or the nginx server block to a public interface.
+
+Directories and the split between committed config and secrets:
+
+```bash
+install -d -m 700 /home/ssourin/meridian-crm-data /home/ssourin/meridian-crm-logs
+install -d -m 755 /usr/share/nginx/crm.meridianstudios.org
+# Then create /home/ssourin/meridian-crm-data/crm.env with mode 600 containing only
+# JWT_SECRET, WEBSITE_STUDIO_TOKEN, WEBSITE_INTAKE_SECRET, WEBSITE_INTAKE_WORKSPACE_SLUG,
+# and WEBSITE_JWT_SECRET (leave empty to disable the legacy JWT exchange).
+chmod 600 /home/ssourin/meridian-crm-data/crm.env
+```
+
+Non-secret runtime values live in `deploy/pm2/crm.config.cjs` under `env_production`. Email MFA
+requires the website API to be running with `EMAIL_ENABLED=true` and the CRM's
+`WEBSITE_STUDIO_URL`/`WEBSITE_STUDIO_TOKEN` to reach `POST /api/studio/mfa-email`. The API loads
+the secret file through `DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env`; that variable,
+not an inline secret, is how the two files join. Never put secrets in the PM2 config or the
+repository. `ALLOW_PUBLIC_REGISTRATION=0` closes self-service signup, so the first owner must be
+bootstrapped explicitly.
+
+Do not export `NODE_ENV=production` or `JWT_SECRET` in an interactive shell on the host. In
+production the selected env file is loaded with `override: true`, so `crm.env` wins over inherited
+shell values; local commands should still set `NODE_ENV=development` explicitly.
+
+### Bootstrap the owner
+
+Run migrations against the production database, then create the owner. The script is idempotent:
+it upserts the user by lowercase email, the workspace by slug, the `OWNER` membership, and creates
+the `Growth` pipeline with its six stages only when the workspace has no pipeline yet. It prints
+only the email and workspace slug, never the password.
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
+  npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+
+OWNER_EMAIL='owner@example.com' OWNER_NAME='Workspace Owner' \
+  WORKSPACE_NAME='Meridian Studio' WORKSPACE_SLUG='meridian-studio' \
+  DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
+  DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env \
+  scripts/create-owner.sh
+```
+
+The wrapper prompts for the password with hidden input, clears inherited
+`JWT_SECRET`/website secrets, and uses the production env file. The password never appears in shell
+history or process arguments. Rotate it after the first login.
+
+### Start under PM2
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+DATABASE_URL=file:/home/ssourin/meridian-crm-data/meridian.db \
+  npx prisma migrate deploy --schema apps/api/prisma/schema.prisma
+VITE_WEBSITE_URL=https://meridianstudios.org npm run build
+# Keep every previously hashed asset: a client with cached HTML must still
+# find its chunk. Only the HTML entry is replaced.
+rsync -a --delete --exclude 'assets/' --chmod=D755,F644 apps/web/dist/ /usr/share/nginx/crm.meridianstudios.org/
+rsync -a --chmod=D755,F644 apps/web/dist/assets/ /usr/share/nginx/crm.meridianstudios.org/assets/
+pm2 start deploy/pm2/crm.config.cjs --only meridian-crm --env production
+pm2 save
+curl -fsS http://127.0.0.1:4000/api/v1/health
+```
+
+PM2 creates `/home/ssourin/meridian-crm-logs` mode 700 and writes `meridian-crm.out.log` and
+`meridian-crm.error.log` there. The process binds `HOST=127.0.0.1`, so the health check above is the
+only direct route to the API.
+
+### GitHub Actions deploy and pull-to-deploy hook
+
+`scripts/deploy.sh` is the repeatable host deploy: it checks for a clean `main`, runs typechecks
+and builds API and web, backs up SQLite safely, publishes the web build while keeping old hashed
+assets and PWA workbox files, reloads PM2, and verifies both the loopback API health and the local
+nginx-served entry asset. Full tests are enforced by the required PR `Verify` CI job; set
+`DEPLOY_RUN_TESTS=1` to run the full suite on the host too. It never edits nginx or uses sudo.
+
+`.github/workflows/deploy.yml` runs after the `CI` workflow succeeds on a push to `main`, and can
+also be dispatched manually with a `reason`. It uses the `production` environment and deploys the
+exact commit SHA only after the SSH gateway verifies that SHA is `origin/main` on the production
+checkout. Required environment secrets:
+
+- `DEPLOY_HOST` — `ssh.pursueeudaimonia.org` (the existing Cloudflare Tunnel SSH route)
+- `DEPLOY_USER` — `ssourin`
+- `DEPLOY_SSH_KEY` — private key for the CRM deploy key only
+- `DEPLOY_KNOWN_HOSTS` — pinned host key line for `ssh.pursueeudaimonia.org`
+
+These four values are stored as environment secrets on the repository's `production` environment,
+not as repository-wide secrets. Rotate them in **Settings → Environments → production → Environment
+secrets**; values are never written to Git or deployment logs. The production checkout must have no
+tracked working-tree changes before a merge triggers deployment; stash local tracked WIP first.
+Untracked local files such as notes or design previews do not block deployment.
+
+The host side uses `/home/ssourin/.ssh/meridian-deploy-gateway.sh meridiancrm`, installed from
+`deploy/ci/ssh-deploy-gateway.sh`, with this `authorized_keys` entry:
+
+```text
+restrict,command="/home/ssourin/.ssh/meridian-deploy-gateway.sh meridiancrm" ssh-ed25519 AAAA... github-actions-meridiancrm
+```
+
+The workflow pins cloudflared and its SHA-256 digest, connects through `cloudflared access ssh`,
+verifies the host key with `StrictHostKeyChecking=yes`, and sends only `deploy <sha>`. The
+forced-command gateway accepts no other command, rejects a SHA that is not current `origin/main`,
+disables local Git hooks during its fast-forward, and runs `scripts/deploy.sh`. It never uses
+`StrictHostKeyChecking=no` or `ssh-keyscan` and never exposes port 22 publicly.
+
+#### Pending migrations (fail closed)
+
+Before building or touching live files, `scripts/deploy.sh` runs
+`scripts/check-pending-migrations.sh`, which asks Prisma (read-only) for migration status. If any
+migration is pending, the deploy exits with an error before PM2 is stopped, web files are
+published, or the SQLite database is changed. The workflow remains failed until the migration is
+reviewed.
+
+After manual review, an operator can explicitly approve the migration on the host:
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+export DEPLOY_APPROVE_MIGRATIONS=1
+scripts/deploy.sh
+unset DEPLOY_APPROVE_MIGRATIONS
+```
+
+Approval and migration are never passed through GitHub Actions automatically. The deploy takes a
+WAL-safe SQLite backup, stops `meridian-crm` around `prisma migrate deploy`, starts the new build,
+and restores the previous build/process if migration or health checks fail. The gateway unsets
+`DEPLOY_APPROVE_MIGRATIONS` before running CI deploys.
+
+The legacy local `post-merge` hook is disabled on the production checkout while GitHub Actions is
+the deploy path so a pull cannot trigger a second deployment:
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+git config --local --unset core.hooksPath
+git config --local --unset meridian.autoDeploy
+```
+
+The hook remains available as an explicit manual fallback via `scripts/install-deploy-hook.sh`; do
+not enable it while Actions deploy is active. For collaboration, clone both `meridian-website` and
+`meridiancrm`, work on a branch with the local demo database, and merge through a PR.
+
+### Install the nginx site
+
+```bash
+sudo install -m 644 deploy/nginx/crm.meridianstudios.org.conf \
+  /etc/nginx/conf.d/crm.meridianstudios.org.conf
+sudo nginx -t && sudo systemctl reload nginx
+curl -fsS https://crm.meridianstudios.org/api/v1/health
+```
+
+The server block listens on `127.0.0.1:80` and `[::1]:80`, serves the SPA with history fallback,
+proxies only `/api/` to the loopback API, and returns 404 for `/docs` and `/docs/` so the API
+reference is not public. `TRUST_PROXY=127.0.0.1` tells the API to accept `X-Forwarded-*` from the
+local proxy only; never set `TRUST_PROXY=true` on a directly exposed server.
 
 ## Production: single machine with Compose
 
@@ -124,7 +285,7 @@ The one-off container uses the service's `/data` volume, so it writes to the liv
 runtime image includes `tsx`, `apps/api/src`, `prisma/seed.ts`, and the workspace dependencies, and
 its working directory is `/app/apps/api`, so the imports resolve without extra mounts.
 
-Demo login: `demo@meridian.studio` / `Meridian2026!`.
+Demo login: use the website login with `demo@meridian.studio` / `Meridian2026!`; the CRM has no password form.
 
 The Compose deployment serves the app at http://localhost:4000. `COOKIE_SECURE=0` is correct for
 that plain-HTTP localhost deployment; set it to `1` when TLS terminates in front of the container.
@@ -251,7 +412,7 @@ and times out after five minutes. `curl --fail-with-body` retries transient fail
 ### Token scope and lifetime
 
 `run-due` requires ADMIN and is scoped to the authenticated workspace. The token is the same
-15-minute access JWT issued by `POST /auth/login`; the API has no long-lived service credential yet.
+15-minute access JWT issued by the website handoff; the API has no long-lived service credential yet.
 A static repository secret therefore expires unless the operator does one of the following:
 
 - keep the schedule off and use manual dispatch with a freshly minted token, or

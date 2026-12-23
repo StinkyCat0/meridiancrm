@@ -25,15 +25,16 @@ http://localhost:4000/docs, and health at http://localhost:4000/api/v1/health.
 `npm run db:setup` deletes and recreates the `meridian-studio` workspace. Never run it against a
 database you cannot restore.
 
-Sign in with the demo owner:
+Sign in at the Meridian website login with the demo owner:
 
 ```text
 Email:    demo@meridian.studio
 Password: Meridian2026!
 ```
 
-The login screen has a **Demo access** control that copies these credentials. Other seeded accounts
-are useful for role checks. All use the same password.
+The CRM has no password form. The website hands verified staff with CRM access to the Studio; the
+CRM demo seed and the website demo seed must both be loaded. Other seeded accounts are useful for
+role checks. All use the same website password.
 
 | Account                  | Role   | Use it to see                                     |
 | ------------------------ | ------ | ------------------------------------------------- |

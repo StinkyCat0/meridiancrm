@@ -24,6 +24,7 @@ export {
 } from "./IconButton";
 export { Input, type InputProps } from "./Input";
 export { Modal, type ModalProps, type ModalSize } from "./Modal";
+export { OtpInput, type OtpInputProps } from "./OtpInput";
 export { PageHeader, type PageHeaderProps } from "./PageHeader";
 export { Select, type SelectProps } from "./Select";
 export { Separator, type SeparatorProps } from "./Separator";

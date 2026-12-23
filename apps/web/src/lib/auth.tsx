@@ -3,13 +3,13 @@ import {
   onSessionExpired,
   setAccessToken,
   type AcceptInviteInput,
-  type LoginInput,
-  type RegisterInput,
 } from "@meridian/api-client";
 import {
   atLeast,
   type AuthSession as Session,
   type MeResponse,
+  type MfaChallenge,
+  type MfaVerifyInput,
   type PublicUser,
   type Role,
   type WorkspaceSummary,
@@ -42,9 +42,11 @@ const initialState: AuthState = {
 
 export interface AuthContextValue extends AuthState {
   loading: boolean;
-  login: (input: LoginInput) => Promise<Session>;
-  register: (input: RegisterInput) => Promise<Session>;
+  /** Completes the second step of a TOTP sign-in. */
+  verifyMfa: (input: MfaVerifyInput) => Promise<Session>;
   acceptInvite: (input: AcceptInviteInput) => Promise<Session>;
+  /** Completes a one-time website → CRM login handoff with its code. */
+  acceptWebsiteHandoff: (code: string) => Promise<Session | MfaChallenge>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<MeResponse>;
 }
@@ -118,7 +120,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applyMe]);
 
   // A dead refresh cookie means every cached query is now unauthorized: drop
-  // the session and the cache; ProtectedRoute then redirects to /login.
+  // the session and the cache; ProtectedRoute then sends the browser to the
+  // website login page.
   useEffect(
     () =>
       onSessionExpired(() => {
@@ -129,19 +132,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  const login = useCallback(
-    async (input: LoginInput) => establish(await api.auth.login(input)),
-    [establish],
-  );
-
-  const register = useCallback(
-    async (input: RegisterInput) => establish(await api.auth.register(input)),
+  const verifyMfa = useCallback(
+    async (input: MfaVerifyInput): Promise<Session> =>
+      establish(await api.auth.verifyMfa(input)),
     [establish],
   );
 
   const acceptInvite = useCallback(
     async (input: AcceptInviteInput) =>
       establish(await api.auth.acceptInvite(input)),
+    [establish],
+  );
+
+  const acceptWebsiteHandoff = useCallback(
+    async (code: string): Promise<Session | MfaChallenge> => {
+      const result = await api.auth.websiteHandoff(code);
+      return "accessToken" in result ? establish(result) : result;
+    },
     [establish],
   );
 
@@ -159,13 +166,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       ...state,
       loading,
-      login,
-      register,
+      verifyMfa,
       acceptInvite,
+      acceptWebsiteHandoff,
       logout,
       refreshMe,
     }),
-    [state, loading, login, register, acceptInvite, logout, refreshMe],
+    [
+      state,
+      loading,
+      verifyMfa,
+      acceptInvite,
+      acceptWebsiteHandoff,
+      logout,
+      refreshMe,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

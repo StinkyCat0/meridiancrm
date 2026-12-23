@@ -155,12 +155,84 @@ fi
 [ -d "$ROOT/apps/web/dist/assets" ] || die "web build did not produce apps/web/dist/assets"
 node --check "$ROOT/deploy/pm2/crm.config.cjs"
 
+EXPECTED_SCRIPT="$(cd "$ROOT/apps/api" && pwd -P)/dist/server.js"
+CURRENT_SCRIPT="$(pm2 jlist 2>/dev/null | node -e '
+  let raw = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => {
+    try {
+      const proc = JSON.parse(raw).find((entry) => entry.name === process.argv[1]);
+      process.stdout.write((proc && proc.pm2_env && proc.pm2_env.pm_exec_path) || "");
+    } catch {
+      process.stdout.write("");
+    }
+  });
+' "$PM2_NAME" || true)" || true
+
 log "Backing up SQLite database"
 DB_PATH="$DB_PATH" BACKUP_DIR="$DATA_DIR/backups" "$ROOT/scripts/backup-sqlite.sh"
 
+PM2_WAS_PRESENT=0
+if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then
+  PM2_WAS_PRESENT=1
+fi
+if [ "$PM2_WAS_PRESENT" = "1" ]; then
+  log "Stopping PM2 process $PM2_NAME before SQLite migration"
+  if ! pm2 stop "$PM2_NAME" >/dev/null 2>&1; then
+    die "could not stop PM2 process $PM2_NAME"
+  fi
+  if [ "$CURRENT_SCRIPT" != "$EXPECTED_SCRIPT" ]; then
+    if ! pm2 delete "$PM2_NAME" >/dev/null 2>&1; then
+      die "could not remove stale PM2 process $PM2_NAME"
+    fi
+  fi
+  sleep 1
+fi
+
+restart_previous_api() {
+  if [ "$PM2_WAS_PRESENT" = "1" ]; then
+    pm2 start "$ECOSYSTEM" --only "$PM2_NAME" --env production >/dev/null 2>&1 ||
+      log "warning: could not restart previous API process"
+  fi
+}
+
 log "Applying Prisma migrations"
-DATABASE_URL="file:$DB_PATH" "$ROOT/node_modules/.bin/prisma" migrate deploy \
-  --schema "$ROOT/apps/api/prisma/schema.prisma"
+if ! DATABASE_URL="file:$DB_PATH" "$ROOT/node_modules/.bin/prisma" migrate deploy \
+  --schema "$ROOT/apps/api/prisma/schema.prisma"; then
+  restore_local_dist
+  restart_previous_api
+  die "Prisma migration failed; previous API build restored"
+fi
+
+log "Starting PM2 process $PM2_NAME"
+if ! pm2 start "$ECOSYSTEM" --only "$PM2_NAME" --env production; then
+  restore_local_dist
+  restart_previous_api
+  pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
+  die "PM2 start failed"
+fi
+
+log "Waiting for loopback API health"
+HEALTHY=0
+for _ in $(seq 1 20); do
+  BODY="$(curl --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:${API_PORT}/api/v1/health" 2>/dev/null || true)"
+  if printf '%s' "$BODY" | grep -q '"status":"ok"' && printf '%s' "$BODY" | grep -q '"database":"up"'; then
+    HEALTHY=1
+    break
+  fi
+  sleep 1
+done
+if [ "$HEALTHY" != "1" ]; then
+  pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
+  pm2 delete "$PM2_NAME" >/dev/null 2>&1 || true
+  restore_local_dist
+  restart_previous_api
+  die "API health check did not return 200/ok within 20s; previous API build restored"
+fi
+
+EXPECTED_ASSET="$(grep -oE 'assets/index-[^"]+\.js' "$ROOT/apps/web/dist/index.html" | head -1 || true)"
+[ -n "$EXPECTED_ASSET" ] || die "could not identify the built web entry asset"
 
 STAGE="$(mktemp -d)"
 cp -a "$ROOT/apps/web/dist/." "$STAGE/"
@@ -189,61 +261,6 @@ log "Publishing web build to $WEB_ROOT"
 if ! rsync -a --delay-updates --chmod=F644,D755 "$STAGE/" "$WEB_ROOT/"; then
   restore_web
   die "web publish failed; previous web build restored"
-fi
-
-EXPECTED_ASSET="$(grep -oE 'assets/index-[^"]+\.js' "$ROOT/apps/web/dist/index.html" | head -1 || true)"
-[ -n "$EXPECTED_ASSET" ] || die "could not identify the built web entry asset"
-
-EXPECTED_SCRIPT="$(cd "$ROOT/apps/api" && pwd -P)/dist/server.js"
-CURRENT_SCRIPT="$(pm2 jlist 2>/dev/null | node -e '
-  let raw = "";
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk) => { raw += chunk; });
-  process.stdin.on("end", () => {
-    try {
-      const proc = JSON.parse(raw).find((entry) => entry.name === process.argv[1]);
-      process.stdout.write((proc && proc.pm2_env && proc.pm2_env.pm_exec_path) || "");
-    } catch {
-      process.stdout.write("");
-    }
-  });
-' "$PM2_NAME" || true)" || true
-
-log "Reloading PM2 process $PM2_NAME"
-if [ "$CURRENT_SCRIPT" = "$EXPECTED_SCRIPT" ]; then
-  if ! (pm2 reload "$PM2_NAME" --update-env || pm2 restart "$PM2_NAME" --update-env); then
-    restore_web
-    pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
-    die "PM2 reload failed"
-  fi
-else
-  if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then
-    if ! pm2 delete "$PM2_NAME"; then
-      restore_web
-      die "could not remove stale PM2 process $PM2_NAME"
-    fi
-  fi
-  if ! pm2 start "$ECOSYSTEM" --only "$PM2_NAME" --env production; then
-    restore_web
-    pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
-    die "PM2 start failed"
-  fi
-fi
-
-log "Waiting for loopback API health"
-HEALTHY=0
-for _ in $(seq 1 20); do
-  BODY="$(curl --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:${API_PORT}/api/v1/health" 2>/dev/null || true)"
-  if printf '%s' "$BODY" | grep -q '"status":"ok"' && printf '%s' "$BODY" | grep -q '"database":"up"'; then
-    HEALTHY=1
-    break
-  fi
-  sleep 1
-done
-if [ "$HEALTHY" != "1" ]; then
-  restore_web
-  pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
-  die "API health check did not return 200/ok within 20s"
 fi
 
 log "Checking nginx serves the new index"

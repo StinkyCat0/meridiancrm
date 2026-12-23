@@ -1,5 +1,6 @@
 import type { DispatchStop, GeoPoint } from "@meridian/contracts";
 import * as L from "leaflet";
+import { siteNumberByJob } from "./sites";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
@@ -38,6 +39,20 @@ function utcTime(value: string | null): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Unscheduled";
   return UTC_TIME.format(date);
+}
+
+/**
+ * Numbered site pin. The number and color are app-controlled values, never
+ * user data, so string interpolation here stays safe.
+ */
+function pinIcon(number: number | undefined, color: string): L.DivIcon {
+  const label = number === undefined ? "" : String(number);
+  return L.divIcon({
+    className: "",
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    html: `<span style="display:grid;place-items:center;width:28px;height:28px;border-radius:9999px;background:${color};border:2px solid #0a0a0a;color:#0a0a0a;font:700 12px/1 system-ui,sans-serif;box-shadow:0 2px 10px rgba(0,0,0,0.55)">${label}</span>`,
+  });
 }
 
 /**
@@ -181,15 +196,15 @@ export function DispatchMapView({
 
     layer.clearLayers();
 
+    const siteNumbers = siteNumberByJob(stops);
     for (const stop of stops) {
       if (!Number.isFinite(stop.latitude) || !Number.isFinite(stop.longitude))
         continue;
-      const marker = L.circleMarker([stop.latitude, stop.longitude], {
-        radius: 9,
-        color: "#0a0a0a",
-        weight: 2,
-        fillColor: STATUS_COLORS[stop.status] ?? "#94a3b8",
-        fillOpacity: 1,
+      const marker = L.marker([stop.latitude, stop.longitude], {
+        icon: pinIcon(
+          siteNumbers.get(stop.jobId),
+          STATUS_COLORS[stop.status] ?? "#94a3b8",
+        ),
       });
       marker.bindPopup(buildPopup(stop), { maxWidth: 260 });
       marker.addTo(layer);

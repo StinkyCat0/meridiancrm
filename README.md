@@ -80,34 +80,38 @@ The live services are in this repository's `main` branch:
 
 Production secrets, the SQLite database, and logs are deliberately not in Git. A collaborator runs
 `npm run db:setup` for a local demo database and never points local work at the host paths above.
-The CRM repository is currently public under the proprietary license; `KevMarin1` has write
+The CRM repository is public under the proprietary license; `KevMarin1` has write
 collaboration. Branch protection requires the `Verify` and `Analyze (javascript-typescript)` checks
 and resolved conversations. Use a pull request for every change; do not commit `.env` or
 `crm.env`.
 
-### Pull-to-deploy on the production PC
+### GitHub Actions deploy on the production PC
 
-The production checkout is `/home/ssourin/Projects/meridianCRM` on this host. Install the optional
-hook once on this PC:
+The production checkout is `/home/ssourin/Projects/meridianCRM` on this host. A successful `CI`
+workflow on a push to `main` triggers `.github/workflows/deploy.yml`, which reaches the host over
+the Cloudflare SSH tunnel through a repository-scoped forced-command key and runs
+`scripts/deploy.sh` for the exact `origin/main` commit. Manual dispatch accepts a `reason`. The
+deployment uses repository/environment secrets `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, and
+`DEPLOY_KNOWN_HOSTS`; the private keys and production env files stay out of Git.
 
-```bash
-scripts/install-deploy-hook.sh
-```
+The deploy script refuses dirty tracked files and non-main branches, checks migration status
+before live changes, runs typechecks and the build (the required PR Verify CI job is the test
+gate; set `DEPLOY_RUN_TESTS=1` to run the full suite on the host), verifies production env-file
+permissions, takes a WAL-safe SQLite backup before any approved migration, publishes the web build
+to `/usr/share/nginx/crm.meridianstudios.org`, reloads PM2 `meridian-crm`, and checks the loopback
+API health plus the local nginx entry asset. It never runs sudo or edits nginx configuration.
 
-After that, a clean `git pull` on `main` runs `scripts/deploy.sh` automatically. The hook is
-local-only: a fresh clone, including Kevin's, does not deploy until the hook is installed there.
-To deploy manually, run `npm run deploy`.
-
-The deploy script refuses dirty tracked files and non-main branches, runs tests and typechecks,
-builds API and web, verifies production env-file permissions, takes a WAL-safe SQLite backup before
-migrations, publishes the web build to `/usr/share/nginx/crm.meridianstudios.org`, reloads PM2
-`meridian-crm`, and checks the loopback API health plus the local nginx entry asset. It never runs
-sudo or edits nginx configuration.
+**Pending Prisma migrations fail closed.** The deploy exits before stopping PM2, changing web files,
+or touching the database. After manual review, an operator can apply them explicitly with
+`DEPLOY_APPROVE_MIGRATIONS=1 scripts/deploy.sh`; the CI gateway always unsets that override. The
+legacy local `post-merge` hook is disabled on this production checkout to prevent duplicate
+deployments (see `docs/DEPLOYMENT.md`).
 
 For collaboration, clone both `meridian-website` and `meridiancrm`, work on a branch, and use a
 local database (`npm install`, `npm run db:setup`, `npm run dev`). Production data and `crm.env`
-stay on this host. Merge reviewed changes to `main`, then pull on this PC to publish. The live web
-build comes from the same `main` commit; the deployed asset hash is checked after each deploy.
+stay on this host, and the CRM repository is public with `KevMarin1` kept as a write collaborator.
+Merge reviewed changes to `main`; the live web build comes from the same `main` commit and the
+deployed asset hash is checked after each deploy.
 
 ## Local semantics
 

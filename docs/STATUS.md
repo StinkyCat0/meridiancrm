@@ -67,8 +67,8 @@ Verified on `main` after the Studio coupling merges (2026-11-24):
 
 CI runs these same gates on every pull request: format check, Prisma client generation and
 migrations, contracts tests, API tests with coverage, sequential API then web typechecks, both
-builds, and artifact upload. A separate workflow runs CodeQL `security-extended`; the Verify job audits production
-dependencies at critical severity and Dependabot keeps updates grouped.
+builds, and artifact upload. A separate workflow runs CodeQL `security-extended`; the Verify job
+audits production dependencies at critical severity and Dependabot keeps updates grouped.
 
 ## Known limits (current)
 

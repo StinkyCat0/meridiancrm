@@ -12,14 +12,20 @@
 #   WEB_ROOT           nginx document root (default: /usr/share/nginx/crm.meridianstudios.org)
 #   PM2_NAME           PM2 process name (default: meridian-crm)
 #   API_PORT           loopback API port (default: 4000)
+#   NGINX_CHECK_URL    local nginx check URL (default: http://[::1]/, matching cloudflared localhost)
+#   DEPLOY_RUN_TESTS   set to 1 to run the full test suite on the host (default: 0; PR CI is the test gate)
+#   DEPLOY_APPROVE_MIGRATIONS  set to 1 only after manual review to apply pending Prisma migrations;
+#                      pending migrations otherwise abort before live changes
 #   ALLOW_NON_MAIN     set to 1 to deploy a non-main branch intentionally
 #
 # Safety properties:
 #   - refuses to deploy dirty tracked files or a non-main branch
 #   - verifies the production secret file is private before doing anything
 #   - serializes deploys with a lock so concurrent pulls cannot race
-#   - runs tests and typechecks before publishing, backs up the SQLite database
-#     (WAL-safe) before migrations, and checks API + nginx health after reload
+#   - runs typechecks and builds before publishing (host tests opt-in; PR CI is
+#     the test gate), backs up SQLite (WAL-safe), stops PM2 around approved
+#     migrations, and checks API + nginx health after restart
+#   - pending Prisma migrations abort before live service, web files, or DB changes
 #   - never runs sudo, never edits nginx config, never binds a public port
 set -euo pipefail
 unset uid
@@ -35,6 +41,7 @@ WEB_ROOT="${WEB_ROOT:-/usr/share/nginx/crm.meridianstudios.org}"
 WEB_ROOT="${WEB_ROOT%/}"
 PM2_NAME="${PM2_NAME:-meridian-crm}"
 API_PORT="${API_PORT:-4000}"
+NGINX_CHECK_URL="${NGINX_CHECK_URL:-http://[::1]/}"
 ECOSYSTEM="${ECOSYSTEM:-$ROOT/deploy/pm2/crm.config.cjs}"
 DEPLOY_LOCK="${DEPLOY_LOCK:-$DATA_DIR/deploy.lock}"
 
@@ -82,6 +89,27 @@ fi
 
 exec 9>"$DEPLOY_LOCK"
 flock -n 9 || die "another deploy is already running"
+
+MIGRATIONS_PENDING=0
+set +e
+DB_PATH="$DB_PATH" PRISMA_SCHEMA="$ROOT/apps/api/prisma/schema.prisma" \
+  "$ROOT/scripts/check-pending-migrations.sh"
+MIGRATION_CHECK=$?
+set -e
+case "$MIGRATION_CHECK" in
+  0)
+    ;;
+  3)
+    if [ "${DEPLOY_APPROVE_MIGRATIONS:-0}" != "1" ]; then
+      die "pending Prisma migrations detected; live service, web files, and database were not changed. Review and apply them manually, or rerun with DEPLOY_APPROVE_MIGRATIONS=1 after approval"
+    fi
+    MIGRATIONS_PENDING=1
+    log "Pending Prisma migrations explicitly approved by DEPLOY_APPROVE_MIGRATIONS=1"
+    ;;
+  *)
+    die "could not determine Prisma migration status; live service, web files, and database were not changed"
+    ;;
+esac
 
 # Test/build processes must not inherit a production shell environment. The
 # PM2 config supplies production values on restart.
@@ -135,10 +163,14 @@ restore_local_dist() {
   done
 }
 
-log "Running tests"
-if ! npm run test; then
-  restore_local_dist
-  die "tests failed; live services were not touched"
+if [ "${DEPLOY_RUN_TESTS:-0}" = "1" ]; then
+  log "Running tests"
+  if ! npm run test; then
+    restore_local_dist
+    die "tests failed; live services were not touched"
+  fi
+else
+  log "Skipping host tests (required PR CI Verify gate runs them; set DEPLOY_RUN_TESTS=1 to run locally)"
 fi
 log "Running typechecks"
 if ! npm run typecheck; then
@@ -155,12 +187,88 @@ fi
 [ -d "$ROOT/apps/web/dist/assets" ] || die "web build did not produce apps/web/dist/assets"
 node --check "$ROOT/deploy/pm2/crm.config.cjs"
 
+EXPECTED_SCRIPT="$(cd "$ROOT/apps/api" && pwd -P)/dist/server.js"
+CURRENT_SCRIPT="$(pm2 jlist 2>/dev/null | node -e '
+  let raw = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => {
+    try {
+      const proc = JSON.parse(raw).find((entry) => entry.name === process.argv[1]);
+      process.stdout.write((proc && proc.pm2_env && proc.pm2_env.pm_exec_path) || "");
+    } catch {
+      process.stdout.write("");
+    }
+  });
+' "$PM2_NAME" || true)" || true
+
 log "Backing up SQLite database"
 DB_PATH="$DB_PATH" BACKUP_DIR="$DATA_DIR/backups" "$ROOT/scripts/backup-sqlite.sh"
 
-log "Applying Prisma migrations"
-DATABASE_URL="file:$DB_PATH" "$ROOT/node_modules/.bin/prisma" migrate deploy \
-  --schema "$ROOT/apps/api/prisma/schema.prisma"
+PM2_WAS_PRESENT=0
+if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then
+  PM2_WAS_PRESENT=1
+fi
+if [ "$PM2_WAS_PRESENT" = "1" ]; then
+  log "Stopping PM2 process $PM2_NAME before SQLite migration"
+  if ! pm2 stop "$PM2_NAME" >/dev/null 2>&1; then
+    die "could not stop PM2 process $PM2_NAME"
+  fi
+  if [ "$CURRENT_SCRIPT" != "$EXPECTED_SCRIPT" ]; then
+    if ! pm2 delete "$PM2_NAME" >/dev/null 2>&1; then
+      die "could not remove stale PM2 process $PM2_NAME"
+    fi
+  fi
+  sleep 1
+fi
+
+restart_previous_api() {
+  if [ "$PM2_WAS_PRESENT" = "1" ]; then
+    pm2 start "$ECOSYSTEM" --only "$PM2_NAME" --env production >/dev/null 2>&1 ||
+      log "warning: could not restart previous API process"
+  fi
+}
+
+if [ "$MIGRATIONS_PENDING" = "1" ]; then
+  log "Applying approved Prisma migrations"
+  if ! DATABASE_URL="file:$DB_PATH" "$ROOT/node_modules/.bin/prisma" migrate deploy \
+    --schema "$ROOT/apps/api/prisma/schema.prisma"; then
+    restore_local_dist
+    restart_previous_api
+    die "Prisma migration failed; previous API build restored"
+  fi
+else
+  log "No pending Prisma migrations; migration step skipped"
+fi
+
+log "Starting PM2 process $PM2_NAME"
+if ! pm2 start "$ECOSYSTEM" --only "$PM2_NAME" --env production; then
+  restore_local_dist
+  restart_previous_api
+  pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
+  die "PM2 start failed"
+fi
+
+log "Waiting for loopback API health"
+HEALTHY=0
+for _ in $(seq 1 20); do
+  BODY="$(curl --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:${API_PORT}/api/v1/health" 2>/dev/null || true)"
+  if printf '%s' "$BODY" | grep -q '"status":"ok"' && printf '%s' "$BODY" | grep -q '"database":"up"'; then
+    HEALTHY=1
+    break
+  fi
+  sleep 1
+done
+if [ "$HEALTHY" != "1" ]; then
+  pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
+  pm2 delete "$PM2_NAME" >/dev/null 2>&1 || true
+  restore_local_dist
+  restart_previous_api
+  die "API health check did not return 200/ok within 20s; previous API build restored"
+fi
+
+EXPECTED_ASSET="$(grep -oE 'assets/index-[^"]+\.js' "$ROOT/apps/web/dist/index.html" | head -1 || true)"
+[ -n "$EXPECTED_ASSET" ] || die "could not identify the built web entry asset"
 
 STAGE="$(mktemp -d)"
 cp -a "$ROOT/apps/web/dist/." "$STAGE/"
@@ -191,63 +299,8 @@ if ! rsync -a --delay-updates --chmod=F644,D755 "$STAGE/" "$WEB_ROOT/"; then
   die "web publish failed; previous web build restored"
 fi
 
-EXPECTED_ASSET="$(grep -oE 'assets/index-[^"]+\.js' "$ROOT/apps/web/dist/index.html" | head -1 || true)"
-[ -n "$EXPECTED_ASSET" ] || die "could not identify the built web entry asset"
-
-EXPECTED_SCRIPT="$(cd "$ROOT/apps/api" && pwd -P)/dist/server.js"
-CURRENT_SCRIPT="$(pm2 jlist 2>/dev/null | node -e '
-  let raw = "";
-  process.stdin.setEncoding("utf8");
-  process.stdin.on("data", (chunk) => { raw += chunk; });
-  process.stdin.on("end", () => {
-    try {
-      const proc = JSON.parse(raw).find((entry) => entry.name === process.argv[1]);
-      process.stdout.write((proc && proc.pm2_env && proc.pm2_env.pm_exec_path) || "");
-    } catch {
-      process.stdout.write("");
-    }
-  });
-' "$PM2_NAME" || true)" || true
-
-log "Reloading PM2 process $PM2_NAME"
-if [ "$CURRENT_SCRIPT" = "$EXPECTED_SCRIPT" ]; then
-  if ! (pm2 reload "$PM2_NAME" --update-env || pm2 restart "$PM2_NAME" --update-env); then
-    restore_web
-    pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
-    die "PM2 reload failed"
-  fi
-else
-  if pm2 describe "$PM2_NAME" >/dev/null 2>&1; then
-    if ! pm2 delete "$PM2_NAME"; then
-      restore_web
-      die "could not remove stale PM2 process $PM2_NAME"
-    fi
-  fi
-  if ! pm2 start "$ECOSYSTEM" --only "$PM2_NAME" --env production; then
-    restore_web
-    pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
-    die "PM2 start failed"
-  fi
-fi
-
-log "Waiting for loopback API health"
-HEALTHY=0
-for _ in $(seq 1 20); do
-  BODY="$(curl --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:${API_PORT}/api/v1/health" 2>/dev/null || true)"
-  if printf '%s' "$BODY" | grep -q '"status":"ok"' && printf '%s' "$BODY" | grep -q '"database":"up"'; then
-    HEALTHY=1
-    break
-  fi
-  sleep 1
-done
-if [ "$HEALTHY" != "1" ]; then
-  restore_web
-  pm2 logs "$PM2_NAME" --nostream --lines 30 2>&1 || true
-  die "API health check did not return 200/ok within 20s"
-fi
-
 log "Checking nginx serves the new index"
-SERVED_HTML="$(curl --noproxy '*' -fsS --max-time 3 -H 'Host: crm.meridianstudios.org' http://127.0.0.1/ 2>/dev/null || true)"
+SERVED_HTML="$(curl --noproxy '*' -g -fsS --max-time 3 -H 'Host: crm.meridianstudios.org' "$NGINX_CHECK_URL" 2>/dev/null || true)"
 if ! printf '%s' "$SERVED_HTML" | grep -Fq "$EXPECTED_ASSET"; then
   restore_web
   die "nginx did not serve the new entry asset $EXPECTED_ASSET"

@@ -502,12 +502,11 @@ describe("signed attachment access and tenant isolation", () => {
     });
     expect(foreignDelete.statusCode).toBe(404);
 
-    const foreignAuthDownload = await app.inject({
+    const unsignedDownload = await app.inject({
       method: "GET",
-      url: attachment.downloadUrl,
-      headers: as(stranger),
+      url: `/api/v1/attachments/${attachment.id}/download`,
     });
-    expect(foreignAuthDownload.statusCode).toBe(404);
+    expect(unsignedDownload.statusCode).toBe(403);
 
     const foreignExpires = Math.floor(Date.now() / 1000) + 60;
     const foreignSignature = signAttachmentDownload(

@@ -328,14 +328,6 @@ export async function attachmentsRoutes(app: FastifyInstance): Promise<void> {
       });
       if (!row) throw notFound("Attachment");
 
-      if (request.headers.authorization) {
-        await authenticate(request);
-        const auth = getAuth(request);
-        if (auth.workspaceId !== row.workspaceId) {
-          throw notFound("Attachment");
-        }
-      }
-
       const nowSeconds = Math.floor(Date.now() / 1000);
       if (
         query.data.expires <= nowSeconds ||

@@ -124,3 +124,25 @@ jobs:
             -p 22
           )
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "deploy $DEPLOY_SHA"
+
+  notify:
+    name: Report deployment outcome
+    needs: deploy
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Create or update deployment failure issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPORT_TITLE: Deployment failure - meridiancrm
+          REPORT_RESULT: ${{ needs.deploy.result }}
+          REPORT_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: node scripts/report-workflow-issue.mjs

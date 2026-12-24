@@ -13,6 +13,7 @@ import type { FastifyInstance } from "fastify";
 import { config } from "../config.js";
 import { sha256, verifyPassword } from "../lib/auth.js";
 import { prisma } from "../lib/db.js";
+import { emailTransportStatus } from "../lib/email.js";
 import {
   authHeaders,
   createTestApp,
@@ -138,6 +139,22 @@ async function requestResetLink(
   expect(payload.to).toBe(email.trim().toLowerCase());
   return tokenFromEmail(payload.text, "/reset-password/");
 }
+
+describe("email transport status", () => {
+  it("reports provider configuration without exposing credentials", () => {
+    mutableEmailConfig.emailProvider = "log";
+    expect(emailTransportStatus()).toEqual({
+      provider: "log",
+      configured: false,
+    });
+
+    configureHttpEmail();
+    const status = emailTransportStatus();
+    expect(status).toEqual({ provider: "http", configured: true });
+    expect(JSON.stringify(status)).not.toContain(MAIL_URL);
+    expect(JSON.stringify(status)).not.toContain(MAIL_KEY);
+  });
+});
 
 describe("invite email", () => {
   it("emails the invite link and audits dispatch without exposing the token", async () => {

@@ -168,6 +168,41 @@ workflow has a follow-up job that creates or updates `Deployment failure - merid
 failed deploy and closes it after a successful recovery. No external monitoring dependency or
 secret values are involved; details report the commit, workflow run link, and public checks only.
 
+### Email delivery observability and staging verification
+
+Transactional email is provider-agnostic through `apps/api/src/lib/email.ts`. `EMAIL_PROVIDER=log`
+records routing metadata only and does not send mail. `EMAIL_PROVIDER=http` requires an http(s)
+`EMAIL_API_URL` gateway and optional bearer `EMAIL_API_KEY`; URLs with embedded credentials are
+ignored by configuration validation. The provider key, API URL, message bodies, reset links, and
+MFA codes must never appear in logs or issues.
+
+Operational status can be checked without sending mail:
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env \
+  npm run verify:email -w @meridian/api
+```
+
+The command prints only provider/configured booleans. For a staging SMTP/HTTP gateway verification,
+use a staging mailbox and explicit confirmation; the command never prints the recipient or
+credentials:
+
+```bash
+DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env \
+  EMAIL_VERIFY_TO=staging-mailbox@example.com \
+  EMAIL_VERIFY_CONFIRM=1 \
+  npm run verify:email -w @meridian/api
+```
+
+Verify receipt in the staging mailbox, confirm the provider accepted the message, then rotate the
+staging key if it was exposed. Invite failures still return the copyable invite link with
+`emailSent: false` and an `invite.created` audit row. Password-reset failures remove the unusable
+token, return the same generic response, and audit `emailSent: false`. MFA delivery failures clear
+the stored code, return the generic 502 response, and audit `auth.mfa_email_failed` with only a
+safe provider reason/status (never the recipient or code). Successful MFA sends audit
+`auth.mfa_email_sent` with the expiry only.
+
 The legacy local `post-merge` hook is disabled on the production checkout while GitHub Actions is
 the deploy path so a pull cannot trigger a second deployment:
 

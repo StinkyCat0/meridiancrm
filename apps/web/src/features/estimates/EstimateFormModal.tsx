@@ -9,7 +9,15 @@ import {
   type EstimateStatus,
 } from "@meridian/contracts";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { ChevronDown } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { toast } from "sonner";
 import { Button } from "../../components/ui/Button";
 import { Field } from "../../components/ui/Field";
@@ -19,6 +27,7 @@ import { Select } from "../../components/ui/Select";
 import { Textarea } from "../../components/ui/Textarea";
 import { useAuth } from "../../lib/auth";
 import { queryKeys } from "../../lib/query";
+import { cn } from "../../lib/utils";
 import { apiErrorMessage } from "../companies/lib";
 import {
   CustomerLocationFields,
@@ -31,6 +40,51 @@ import {
   toLineInputs,
   type LineItemDraft,
 } from "../operations/shared";
+
+/**
+ * Quiet progressive disclosure for the power-user settings: a real button
+ * toggles the region with aria-expanded/aria-controls (the repo's menu
+ * idiom). The region stays mounted but hidden, so the aria reference
+ * resolves and collapsed controls never join the modal's focus trap.
+ */
+function AdvancedDisclosure({
+  open,
+  onToggle,
+  regionId,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  regionId: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="border-t border-border pt-4">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={regionId}
+        onClick={onToggle}
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-input text-xs font-medium text-muted transition-colors duration-150 hover:text-fg",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+        )}
+      >
+        <ChevronDown
+          className={cn(
+            "size-3.5 transition-transform duration-150",
+            open && "rotate-180",
+          )}
+          aria-hidden="true"
+        />
+        {open ? "Hide advanced options" : "Show advanced options"}
+      </button>
+      <div id={regionId} className={open ? "mt-4 space-y-5" : "hidden"}>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 interface EstimateFormModalProps {
   estimate?: Estimate | null;
@@ -69,6 +123,18 @@ export function EstimateFormModal({
   );
   const [errors, setErrors] = useState<{ title?: string; location?: string }>(
     {},
+  );
+  // Edit mode opens the advanced section when the record already carries
+  // power-user values, so nothing pre-filled hides behind a click.
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    Boolean(
+      estimate &&
+      (estimate.status !== "DRAFT" ||
+        Boolean(estimate.issuedAt) ||
+        Boolean(estimate.expiresAt) ||
+        estimate.taxRate !== 0 ||
+        Boolean(estimate.notes?.trim())),
+    ),
   );
 
   const initialServiceId = estimate ? null : (defaultServiceId ?? null);
@@ -217,52 +283,6 @@ export function EstimateFormModal({
           </p>
         ) : null}
 
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Status" htmlFor={id("status")}>
-            <Select
-              id={id("status")}
-              value={status}
-              onChange={(event) =>
-                setStatus(event.target.value as EstimateStatus)
-              }
-            >
-              {ESTIMATE_STATUSES.map((value) => (
-                <option key={value} value={value}>
-                  {ESTIMATE_STATUS_META[value].label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Issued" htmlFor={id("issued")}>
-            <Input
-              id={id("issued")}
-              type="date"
-              value={issuedAt}
-              onChange={(event) => setIssuedAt(event.target.value)}
-            />
-          </Field>
-          <Field label="Expires" htmlFor={id("expires")}>
-            <Input
-              id={id("expires")}
-              type="date"
-              value={expiresAt}
-              onChange={(event) => setExpiresAt(event.target.value)}
-            />
-          </Field>
-        </div>
-
-        <Field label="Tax rate (%)" htmlFor={id("tax")}>
-          <Input
-            id={id("tax")}
-            type="number"
-            min="0"
-            max="50"
-            step="0.01"
-            value={taxRate}
-            onChange={(event) => setTaxRate(event.target.value)}
-          />
-        </Field>
-
         <LineItemsEditor
           lines={lines}
           onChange={setLines}
@@ -270,16 +290,68 @@ export function EstimateFormModal({
         />
         <TotalsPreview lines={lines} taxRate={taxRate} currency={currency} />
 
-        <Field label="Notes" htmlFor={id("notes")}>
-          <Textarea
-            id={id("notes")}
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-            maxLength={5000}
-            rows={3}
-            placeholder="Scope assumptions, access details, exclusions…"
-          />
-        </Field>
+        <AdvancedDisclosure
+          open={advancedOpen}
+          onToggle={() => setAdvancedOpen((current) => !current)}
+          regionId={id("advanced")}
+        >
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Status" htmlFor={id("status")}>
+              <Select
+                id={id("status")}
+                value={status}
+                onChange={(event) =>
+                  setStatus(event.target.value as EstimateStatus)
+                }
+              >
+                {ESTIMATE_STATUSES.map((value) => (
+                  <option key={value} value={value}>
+                    {ESTIMATE_STATUS_META[value].label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Issued" htmlFor={id("issued")}>
+              <Input
+                id={id("issued")}
+                type="date"
+                value={issuedAt}
+                onChange={(event) => setIssuedAt(event.target.value)}
+              />
+            </Field>
+            <Field label="Expires" htmlFor={id("expires")}>
+              <Input
+                id={id("expires")}
+                type="date"
+                value={expiresAt}
+                onChange={(event) => setExpiresAt(event.target.value)}
+              />
+            </Field>
+          </div>
+
+          <Field label="Tax rate (%)" htmlFor={id("tax")}>
+            <Input
+              id={id("tax")}
+              type="number"
+              min="0"
+              max="50"
+              step="0.01"
+              value={taxRate}
+              onChange={(event) => setTaxRate(event.target.value)}
+            />
+          </Field>
+
+          <Field label="Notes" htmlFor={id("notes")}>
+            <Textarea
+              id={id("notes")}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              maxLength={5000}
+              rows={3}
+              placeholder="Scope assumptions, access details, exclusions…"
+            />
+          </Field>
+        </AdvancedDisclosure>
       </form>
     </Modal>
   );

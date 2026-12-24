@@ -12,7 +12,8 @@ import {
   type RecurrenceFrequency,
 } from "@meridian/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type FormEvent } from "react";
+import { ChevronDown } from "lucide-react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "../../components/ui/Button";
 import { Field } from "../../components/ui/Field";
@@ -21,7 +22,7 @@ import { Modal } from "../../components/ui/Modal";
 import { Select } from "../../components/ui/Select";
 import { Textarea } from "../../components/ui/Textarea";
 import { queryKeys } from "../../lib/query";
-import { formatMoney, toCents } from "../../lib/utils";
+import { cn, formatMoney, toCents } from "../../lib/utils";
 import {
   CustomerLocationFields,
   LineItemsEditor,
@@ -38,6 +39,51 @@ import {
 } from "../operations/shared";
 import { useAuth } from "../../lib/auth";
 import { apiErrorMessage } from "../companies/lib";
+
+/**
+ * Quiet progressive disclosure for the power-user settings: a real button
+ * toggles the region with aria-expanded/aria-controls (the repo's menu
+ * idiom). The region stays mounted but hidden, so the aria reference
+ * resolves and collapsed controls never join the modal's focus trap.
+ */
+function AdvancedDisclosure({
+  open,
+  onToggle,
+  regionId,
+  children,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  regionId: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="border-t border-border pt-4">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={regionId}
+        onClick={onToggle}
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-input text-xs font-medium text-muted transition-colors duration-150 hover:text-fg",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-bg",
+        )}
+      >
+        <ChevronDown
+          className={cn(
+            "size-3.5 transition-transform duration-150",
+            open && "rotate-180",
+          )}
+          aria-hidden="true"
+        />
+        {open ? "Hide advanced options" : "Show advanced options"}
+      </button>
+      <div id={regionId} className={open ? "mt-4 space-y-5" : "hidden"}>
+        {children}
+      </div>
+    </div>
+  );
+}
 
 interface JobFormModalProps {
   job?: Job | null;
@@ -91,6 +137,22 @@ export function JobFormModal({
     location?: string;
     schedule?: string;
   }>({});
+  // Edit mode opens the advanced section when the record already carries
+  // power-user values, so nothing pre-filled hides behind a click.
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    Boolean(
+      job &&
+      (job.assignee?.id ||
+        job.priority !== "NORMAL" ||
+        job.durationMinutes !== 60 ||
+        job.status !== "SCHEDULED" ||
+        job.taxRate !== 0 ||
+        job.deposit !== 0 ||
+        Boolean(job.recurrence) ||
+        Boolean(job.notes?.trim()) ||
+        job.lineItems.length > 0),
+    ),
+  );
   const canUnschedule =
     !job || JOB_STATUS_TRANSITIONS[job.status].includes("UNSCHEDULED");
 
@@ -224,161 +286,172 @@ export function JobFormModal({
           </p>
         ) : null}
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Assignee" htmlFor={id("assignee")}>
-            <Select
-              id={id("assignee")}
-              value={assigneeId}
-              onChange={(event) => setAssigneeId(event.target.value)}
-            >
-              <option value="">Unassigned</option>
-              {members.map((member) => (
-                <option key={member.id} value={member.user.id}>
-                  {member.user.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Priority" htmlFor={id("priority")}>
-            <Select
-              id={id("priority")}
-              value={priority}
-              onChange={(event) =>
-                setPriority(event.target.value as JobPriority)
-              }
-            >
-              {JOB_PRIORITIES.map((value) => (
-                <option key={value} value={value}>
-                  {JOB_PRIORITY_META[value].label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field
-            label="Start"
-            htmlFor={id("start")}
-            hint="Leave empty to keep the job unscheduled."
-            error={errors.schedule}
-          >
-            <Input
-              id={id("start")}
-              type="datetime-local"
-              value={scheduledStart}
-              onChange={(event) => {
-                setScheduledStart(event.target.value);
-                if (event.target.value && status === "UNSCHEDULED")
-                  setStatus("SCHEDULED");
-                if (errors.schedule)
-                  setErrors((current) => ({
-                    ...current,
-                    schedule: undefined,
-                  }));
-              }}
-            />
-          </Field>
-          <Field label="Duration (minutes)" htmlFor={id("duration")}>
-            <Input
-              id={id("duration")}
-              type="number"
-              min="5"
-              max="1440"
-              step="5"
-              value={durationMinutes}
-              onChange={(event) => setDurationMinutes(event.target.value)}
-            />
-          </Field>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <Field label="Status" htmlFor={id("status")}>
-            <Select
-              id={id("status")}
-              value={
-                scheduledStart ? status : canUnschedule ? "UNSCHEDULED" : status
-              }
-              disabled={!scheduledStart}
-              onChange={(event) => setStatus(event.target.value as JobStatus)}
-            >
-              {JOB_STATUSES.filter((value) => value !== "UNSCHEDULED").map(
-                (value) => (
-                  <option key={value} value={value}>
-                    {JOB_STATUS_META[value].label}
-                  </option>
-                ),
-              )}
-            </Select>
-          </Field>
-          <Field label="Tax rate (%)" htmlFor={id("tax")}>
-            <Input
-              id={id("tax")}
-              type="number"
-              min="0"
-              max="50"
-              step="0.01"
-              value={taxRate}
-              onChange={(event) => setTaxRate(event.target.value)}
-            />
-          </Field>
-          <Field label={`Deposit (${currency})`} htmlFor={id("deposit")}>
-            <Input
-              id={id("deposit")}
-              inputMode="decimal"
-              value={deposit}
-              onChange={(event) => setDeposit(event.target.value)}
-            />
-          </Field>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Repeats" htmlFor={id("recurrence")}>
-            <Select
-              id={id("recurrence")}
-              value={recurrence}
-              onChange={(event) =>
-                setRecurrence(event.target.value as RecurrenceFrequency | "")
-              }
-            >
-              <option value="">One-off visit</option>
-              {RECURRENCE_FREQUENCIES.map((value) => (
-                <option key={value} value={value}>
-                  {RECURRENCE_LABEL[value]}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Deposit vs. estimate" htmlFor={id("balance")}>
-            <div
-              id={id("balance")}
-              className="flex h-10 items-center rounded-input border border-border bg-surface-2/40 px-3 text-sm text-muted"
-            >
-              <span className="num mr-1 text-fg">
-                {money(subtotal, currency)}
-              </span>
-              <span>subtotal before tax</span>
-            </div>
-          </Field>
-        </div>
-
-        <LineItemsEditor
-          lines={lines}
-          onChange={setLines}
-          currency={currency}
-        />
-        <TotalsPreview lines={lines} taxRate={taxRate} currency={currency} />
-
-        <Field label="Notes" htmlFor={id("notes")}>
-          <Textarea
-            id={id("notes")}
-            value={notes}
-            onChange={(event) => setNotes(event.target.value)}
-            maxLength={5000}
-            rows={3}
-            placeholder="Gate codes, on-site contact, scope notes…"
+        <Field
+          label="Start"
+          htmlFor={id("start")}
+          hint="Leave empty to keep the job unscheduled."
+          error={errors.schedule}
+        >
+          <Input
+            id={id("start")}
+            type="datetime-local"
+            value={scheduledStart}
+            onChange={(event) => {
+              setScheduledStart(event.target.value);
+              if (event.target.value && status === "UNSCHEDULED")
+                setStatus("SCHEDULED");
+              if (errors.schedule)
+                setErrors((current) => ({
+                  ...current,
+                  schedule: undefined,
+                }));
+            }}
           />
         </Field>
+
+        <AdvancedDisclosure
+          open={advancedOpen}
+          onToggle={() => setAdvancedOpen((current) => !current)}
+          regionId={id("advanced")}
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Assignee" htmlFor={id("assignee")}>
+              <Select
+                id={id("assignee")}
+                value={assigneeId}
+                onChange={(event) => setAssigneeId(event.target.value)}
+              >
+                <option value="">Unassigned</option>
+                {members.map((member) => (
+                  <option key={member.id} value={member.user.id}>
+                    {member.user.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Priority" htmlFor={id("priority")}>
+              <Select
+                id={id("priority")}
+                value={priority}
+                onChange={(event) =>
+                  setPriority(event.target.value as JobPriority)
+                }
+              >
+                {JOB_PRIORITIES.map((value) => (
+                  <option key={value} value={value}>
+                    {JOB_PRIORITY_META[value].label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Duration (minutes)" htmlFor={id("duration")}>
+              <Input
+                id={id("duration")}
+                type="number"
+                min="5"
+                max="1440"
+                step="5"
+                value={durationMinutes}
+                onChange={(event) => setDurationMinutes(event.target.value)}
+              />
+            </Field>
+            <Field label="Status" htmlFor={id("status")}>
+              <Select
+                id={id("status")}
+                value={
+                  scheduledStart
+                    ? status
+                    : canUnschedule
+                      ? "UNSCHEDULED"
+                      : status
+                }
+                disabled={!scheduledStart}
+                onChange={(event) => setStatus(event.target.value as JobStatus)}
+              >
+                {JOB_STATUSES.filter((value) => value !== "UNSCHEDULED").map(
+                  (value) => (
+                    <option key={value} value={value}>
+                      {JOB_STATUS_META[value].label}
+                    </option>
+                  ),
+                )}
+              </Select>
+            </Field>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Tax rate (%)" htmlFor={id("tax")}>
+              <Input
+                id={id("tax")}
+                type="number"
+                min="0"
+                max="50"
+                step="0.01"
+                value={taxRate}
+                onChange={(event) => setTaxRate(event.target.value)}
+              />
+            </Field>
+            <Field label={`Deposit (${currency})`} htmlFor={id("deposit")}>
+              <Input
+                id={id("deposit")}
+                inputMode="decimal"
+                value={deposit}
+                onChange={(event) => setDeposit(event.target.value)}
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Repeats" htmlFor={id("recurrence")}>
+              <Select
+                id={id("recurrence")}
+                value={recurrence}
+                onChange={(event) =>
+                  setRecurrence(event.target.value as RecurrenceFrequency | "")
+                }
+              >
+                <option value="">One-off visit</option>
+                {RECURRENCE_FREQUENCIES.map((value) => (
+                  <option key={value} value={value}>
+                    {RECURRENCE_LABEL[value]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Deposit vs. estimate" htmlFor={id("balance")}>
+              <div
+                id={id("balance")}
+                className="flex h-10 items-center rounded-input border border-border bg-surface-2/40 px-3 text-sm text-muted"
+              >
+                <span className="num mr-1 text-fg">
+                  {money(subtotal, currency)}
+                </span>
+                <span>subtotal before tax</span>
+              </div>
+            </Field>
+          </div>
+
+          <LineItemsEditor
+            lines={lines}
+            onChange={setLines}
+            currency={currency}
+          />
+          <TotalsPreview lines={lines} taxRate={taxRate} currency={currency} />
+
+          <Field label="Notes" htmlFor={id("notes")}>
+            <Textarea
+              id={id("notes")}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              maxLength={5000}
+              rows={3}
+              placeholder="Gate codes, on-site contact, scope notes…"
+            />
+          </Field>
+        </AdvancedDisclosure>
 
         {job ? (
           <p className="text-xs text-muted">

@@ -36,9 +36,13 @@ Last verified: 2026-12-01. Scope: Meridian website, CRM, and the host bridge.
   challenge, so a handoff cannot bypass MFA. Enabling MFA revokes existing
   refresh tokens and issues a fresh one to the device that confirmed the code.
   Existing users remain password-only until they enroll.
-- **Dependencies:** website production audit is clean after the `engine.io` and
-  `ws` updates. GitHub Dependabot counts may lag npm audit and include dev-only
-  advisories; review them periodically.
+ - **Dependencies:** website production audit is clean after the `engine.io` and
+   `ws` updates. GitHub Dependabot counts may lag npm audit and include dev-only
+   advisories; review them periodically. CRM production audit is clean after the
+   2026-12-24 lockfile update. The remaining CRM dev-only `workbox-build`/`glob`/
+   `minimatch` advisories are blocked on an upstream workbox dependency bump;
+   `npm audit fix` would downgrade build plugins rather than resolve them, so they
+   are tracked without forcing a break.
 
 ## Remaining security work
 

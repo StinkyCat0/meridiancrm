@@ -150,6 +150,24 @@ WAL-safe SQLite backup, stops `meridian-crm` around `prisma migrate deploy`, sta
 and restores the previous build/process if migration or health checks fail. The gateway unsets
 `DEPLOY_APPROVE_MIGRATIONS` before running CI deploys.
 
+### Production checkout hygiene
+
+The production checkout (`/home/ssourin/Projects/meridianCRM`) is deploy-only. Keep it on clean
+`main`; feature development, design previews, and uncommitted work belong in separate Git
+worktrees or clones (for example `git worktree add ../meridianCRM-dev <branch>`). The SSH gateway
+fails closed when the checkout is off `main` or has tracked changes, and untracked files such as
+`visions/` should also live in the development worktree so a deploy never depends on local files.
+
+### Production monitoring and deployment visibility
+
+`.github/workflows/monitor.yml` runs every 15 minutes and on manual dispatch. It checks the public
+CRM API health endpoint and that the homepage references a built asset that actually returns
+non-empty content. Failures fail the workflow and create or update a GitHub issue titled
+`Production monitor failure - crm.meridianstudios.org`; recovery closes that issue. The deploy
+workflow has a follow-up job that creates or updates `Deployment failure - meridiancrm` on a
+failed deploy and closes it after a successful recovery. No external monitoring dependency or
+secret values are involved; details report the commit, workflow run link, and public checks only.
+
 The legacy local `post-merge` hook is disabled on the production checkout while GitHub Actions is
 the deploy path so a pull cannot trigger a second deployment:
 

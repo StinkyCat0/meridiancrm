@@ -1,0 +1,29 @@
+name: Production monitor
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: production-monitor-${{ github.repository }}
+  cancel-in-progress: true
+
+jobs:
+  monitor:
+    name: Monitor CRM production origin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check API health and built web asset
+        env:
+          REPORT_GITHUB_ISSUES: '1'
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/monitor-production.mjs

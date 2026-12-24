@@ -15,6 +15,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:setup": "prisma generate && prisma migrate deploy && prisma db seed",
     "seed": "tsx prisma/seed.ts",
+    "verify:email": "tsx scripts/verify-email.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest"

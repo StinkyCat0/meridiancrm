@@ -39,6 +39,22 @@ export interface EmailDeliveryResult {
   delivered: true;
 }
 
+export interface EmailTransportStatus {
+  provider: "log" | "http";
+  configured: boolean;
+}
+
+/**
+ * Safe operational status for health checks and runbooks. Never includes the
+ * API URL, bearer key, recipient, or message contents.
+ */
+export function emailTransportStatus(): EmailTransportStatus {
+  return {
+    provider: config.emailProvider,
+    configured: config.emailProvider === "http" && config.emailApiUrl !== "",
+  };
+}
+
 const EMAIL_TIMEOUT_MS = 5_000;
 
 function parseProviderId(text: string): string | null {
@@ -115,7 +131,17 @@ export async function sendEmail(
   } catch {
     body = "";
   }
-  return { provider: "http", id: parseProviderId(body), delivered: true };
+  const result: EmailDeliveryResult = {
+    provider: "http",
+    id: parseProviderId(body),
+    delivered: true,
+  };
+  console.info("[email] delivery", {
+    provider: result.provider,
+    id: result.id,
+    tag: email.tag ?? null,
+  });
+  return result;
 }
 
 const HTML_ESCAPES: Record<string, string> = {

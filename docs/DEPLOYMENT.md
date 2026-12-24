@@ -150,6 +150,59 @@ WAL-safe SQLite backup, stops `meridian-crm` around `prisma migrate deploy`, sta
 and restores the previous build/process if migration or health checks fail. The gateway unsets
 `DEPLOY_APPROVE_MIGRATIONS` before running CI deploys.
 
+### Production checkout hygiene
+
+The production checkout (`/home/ssourin/Projects/meridianCRM`) is deploy-only. Keep it on clean
+`main`; feature development, design previews, and uncommitted work belong in separate Git
+worktrees or clones (for example `git worktree add ../meridianCRM-dev <branch>`). The SSH gateway
+fails closed when the checkout is off `main` or has tracked changes, and untracked files such as
+`visions/` should also live in the development worktree so a deploy never depends on local files.
+
+### Production monitoring and deployment visibility
+
+`.github/workflows/monitor.yml` runs every 15 minutes and on manual dispatch. It checks the public
+CRM API health endpoint and that the homepage references a built asset that actually returns
+non-empty content. Failures fail the workflow and create or update a GitHub issue titled
+`Production monitor failure - crm.meridianstudios.org`; recovery closes that issue. The deploy
+workflow has a follow-up job that creates or updates `Deployment failure - meridiancrm` on a
+failed deploy and closes it after a successful recovery. No external monitoring dependency or
+secret values are involved; details report the commit, workflow run link, and public checks only.
+
+### Email delivery observability and staging verification
+
+Transactional email is provider-agnostic through `apps/api/src/lib/email.ts`. `EMAIL_PROVIDER=log`
+records routing metadata only and does not send mail. `EMAIL_PROVIDER=http` requires an http(s)
+`EMAIL_API_URL` gateway and optional bearer `EMAIL_API_KEY`; URLs with embedded credentials are
+ignored by configuration validation. The provider key, API URL, message bodies, reset links, and
+MFA codes must never appear in logs or issues.
+
+Operational status can be checked without sending mail:
+
+```bash
+cd /home/ssourin/Projects/meridianCRM
+DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env \
+  npm run verify:email -w @meridian/api
+```
+
+The command prints only provider/configured booleans. For a staging SMTP/HTTP gateway verification,
+use a staging mailbox and explicit confirmation; the command never prints the recipient or
+credentials:
+
+```bash
+DOTENV_CONFIG_PATH=/home/ssourin/meridian-crm-data/crm.env \
+  EMAIL_VERIFY_TO=staging-mailbox@example.com \
+  EMAIL_VERIFY_CONFIRM=1 \
+  npm run verify:email -w @meridian/api
+```
+
+Verify receipt in the staging mailbox, confirm the provider accepted the message, then rotate the
+staging key if it was exposed. Invite failures still return the copyable invite link with
+`emailSent: false` and an `invite.created` audit row. Password-reset failures remove the unusable
+token, return the same generic response, and audit `emailSent: false`. MFA delivery failures clear
+the stored code, return the generic 502 response, and audit `auth.mfa_email_failed` with only a
+safe provider reason/status (never the recipient or code). Successful MFA sends audit
+`auth.mfa_email_sent` with the expiry only.
+
 The legacy local `post-merge` hook is disabled on the production checkout while GitHub Actions is
 the deploy path so a pull cannot trigger a second deployment:
 

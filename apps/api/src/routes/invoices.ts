@@ -125,6 +125,43 @@ async function loadInvoiceRow(
 }
 
 /**
+ * Attaches a Stripe Payment Link to an invoice once, reusing any persisted
+ * link. Every invoice-from-job path funnels through here so re-clicks never
+ * mint duplicates.
+ */
+async function attachPaymentLink(input: {
+  workspaceId: string;
+  invoiceId: string;
+  customerName: string;
+  description: string;
+}): Promise<void> {
+  const existing = await prisma.invoice.findUnique({
+    where: { id: input.invoiceId },
+    select: { stripePaymentLinkId: true, stripePaymentLinkUrl: true },
+  });
+  if (existing?.stripePaymentLinkId && existing?.stripePaymentLinkUrl) return;
+  const row = await loadInvoiceRow(input.workspaceId, input.invoiceId);
+  const workspace = await prisma.workspace.findUnique({
+    where: { id: input.workspaceId },
+    select: { currency: true },
+  });
+  const link = await createPaymentLink({
+    amountCents: row.amount,
+    currency: workspace?.currency ?? "USD",
+    name: `Invoice ${row.number} — ${input.customerName}`,
+    description: input.description || row.title,
+    invoiceId: row.id,
+  });
+  await prisma.invoice.update({
+    where: { id: row.id },
+    data: {
+      stripePaymentLinkId: link.id,
+      stripePaymentLinkUrl: link.url,
+    },
+  });
+}
+
+/**
  * Every money change lands in the Payment ledger in the same transaction as the
  * invoice update. Positive deltas are receipts; negative deltas are corrections
  * and are always booked as ADJUSTMENT so reporting can separate them.
@@ -389,6 +426,22 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
         },
       );
 
+      // Manual invoices raised against a job carry the same pay link as the
+      // one-click path, so every surface agrees. Skipped while Stripe is
+      // unconfigured so the legacy manual flow keeps working unchanged.
+      if (input.jobId && stripeSecretKey()) {
+        const customer = await prisma.company.findUnique({
+          where: { id: resolvedCustomerId },
+          select: { name: true },
+        });
+        await attachPaymentLink({
+          workspaceId: auth.workspaceId,
+          invoiceId: created.id,
+          customerName: customer?.name ?? "Customer",
+          description: input.title,
+        });
+      }
+
       await audit({
         workspaceId: auth.workspaceId,
         actorId: auth.userId,
@@ -398,7 +451,10 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
         metadata: { number: created.number, amount: created.amount },
       });
 
-      return reply.status(201).send(toInvoice(created));
+      const finalRow = input.jobId
+        ? await loadInvoiceRow(auth.workspaceId, created.id)
+        : created;
+      return reply.status(201).send(toInvoice(finalRow));
     },
   );
 
@@ -471,27 +527,16 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
         created = true;
       }
 
-      if (!row.stripePaymentLinkId || !row.stripePaymentLinkUrl) {
-        const workspace = await prisma.workspace.findUnique({
-          where: { id: auth.workspaceId },
-          select: { currency: true },
-        });
-        const link = await createPaymentLink({
-          amountCents: row.amount,
-          currency: workspace?.currency ?? "USD",
-          name: `Invoice ${row.number} — ${job.customer.name}`,
-          description: `${job.number} · ${job.title}`,
-          invoiceId: row.id,
-        });
-        row = await prisma.invoice.update({
-          where: { id: row.id },
-          data: {
-            stripePaymentLinkId: link.id,
-            stripePaymentLinkUrl: link.url,
-          },
-          include,
-        });
-      }
+      await attachPaymentLink({
+        workspaceId: auth.workspaceId,
+        invoiceId: row.id,
+        customerName: job.customer.name,
+        description: `${job.number} · ${job.title}`,
+      });
+      row = await prisma.invoice.findUniqueOrThrow({
+        where: { id: row.id },
+        include,
+      });
 
       if (created) {
         await audit({

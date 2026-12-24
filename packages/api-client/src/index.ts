@@ -1228,6 +1228,10 @@ const invoices = {
       method: "POST",
       body: { jobId },
     }),
+  payLink: (id: string): Promise<Invoice> =>
+    execute<Invoice>(`/invoices/${encodeURIComponent(id)}/pay-link`, {
+      method: "POST",
+    }),
   get: (id: string): Promise<Invoice> =>
     execute<Invoice>(`/invoices/${encodeURIComponent(id)}`),
   update: (id: string, input: UpdateInvoiceInput): Promise<Invoice> =>

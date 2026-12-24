@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Pencil,
+  Plus,
   Send,
   Trash2,
   Wallet,
@@ -103,6 +104,15 @@ export function InvoiceDetailModal({
       invalidate();
       toast.success("Invoice deleted");
       onDeleted();
+    },
+    onError: (error) => toast.error(apiErrorMessage(error)),
+  });
+
+  const createPayLink = useMutation({
+    mutationFn: () => api.invoices.payLink(invoiceId),
+    onSuccess: (updated) => {
+      invalidate(updated);
+      toast.success("Pay link added");
     },
     onError: (error) => toast.error(apiErrorMessage(error)),
   });
@@ -210,6 +220,26 @@ export function InvoiceDetailModal({
                   onClick={() => setConfirmDelete(false)}
                 >
                   Keep it
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {!invoice.paymentLinkUrl && invoice.status !== "VOID" ? (
+            <div className="rounded-card border border-dashed border-border bg-surface-2/40 p-4">
+              <p className="label-micro mb-2">Shareable pay link</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="min-w-0 flex-1 text-xs text-muted">
+                  No payment link yet — create one to share with this customer.
+                </p>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={createPayLink.isPending}
+                  onClick={() => createPayLink.mutate()}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  Create pay link
                 </Button>
               </div>
             </div>

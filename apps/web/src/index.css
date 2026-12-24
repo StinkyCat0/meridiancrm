@@ -10,14 +10,16 @@
     "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 
   --color-bg: #0a0a0a;
-  --color-surface: #171717;
-  --color-surface-2: #1f1f1f;
-  --color-border: rgba(255, 255, 255, 0.08);
+  --color-surface: #121c1a;
+  --color-surface-2: #182422;
+  --color-border: rgba(190, 242, 235, 0.1);
   --color-fg: #f5f5f4;
   --color-muted: #a8a29e;
-  --color-accent: #22d3ee;
-  --color-accent-2: #8b5cf6;
-  --color-accent-ink: #041418;
+  --color-accent: #14b8a6;
+  --color-accent-2: #0d9488;
+  --color-accent-ink: #032620;
+  --color-pop: #006157;
+  --color-pop-deep: #004a44;
   --color-success: #34d399;
   --color-warning: #fbbf24;
   --color-danger: #fb7185;
@@ -27,7 +29,7 @@
   --radius-panel: 22px;
   --radius-hero: 28px;
 
-  --shadow-glow: 0 0 32px -8px rgba(34, 211, 238, 0.45);
+  --shadow-glow: 0 0 32px -8px rgba(0, 97, 87, 0.55);
   --shadow-panel: 0 24px 80px -32px rgba(0, 0, 0, 0.8);
 }
 

@@ -1,6 +1,13 @@
 import { api, type Invoice, type InvoiceStatus } from "@meridian/api-client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Download, Plus, Receipt, Search } from "lucide-react";
+import {
+  AlertTriangle,
+  Copy,
+  Download,
+  Plus,
+  Receipt,
+  Search,
+} from "lucide-react";
 import { useEffect, useState, type KeyboardEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -39,6 +46,16 @@ const STATUS_TABS: { value: InvoiceStatus | "ALL"; label: string }[] = [
 export default function InvoicesPage() {
   const { workspace } = useAuth();
   const currency = workspace?.currency ?? "USD";
+
+  async function copyPayLink(url: string) {
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Pay link copied");
+    } catch {
+      toast.error("Could not copy — open the invoice for the link field");
+    }
+  }
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("invoice");
   const creating = params.get("new") === "1";
@@ -318,9 +335,26 @@ export default function InvoicesPage() {
                       className="cursor-pointer border-b border-border/70 transition-colors last:border-0 hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
                     >
                       <td className="px-4 py-3">
-                        <p className="num text-xs text-accent">
-                          {invoice.number}
-                        </p>
+                        <div className="flex items-center gap-1">
+                          <p className="num text-xs text-accent">
+                            {invoice.number}
+                          </p>
+                          {invoice.paymentLinkUrl &&
+                          invoice.status !== "VOID" ? (
+                            <button
+                              type="button"
+                              aria-label={`Copy pay link for ${invoice.number}`}
+                              title={invoice.paymentLinkUrl}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void copyPayLink(invoice.paymentLinkUrl ?? "");
+                              }}
+                              className="rounded p-1 text-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              <Copy className="size-3.5" aria-hidden="true" />
+                            </button>
+                          ) : null}
+                        </div>
                         <p className="max-w-[260px] truncate font-medium text-fg">
                           {invoice.title}
                         </p>

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Ban,
   CheckCircle2,
+  Copy,
   Pencil,
   Send,
   Trash2,
@@ -42,6 +43,16 @@ export function InvoiceDetailModal({
   const currency = workspace?.currency ?? "USD";
   const [payment, setPayment] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  async function copyPayLink(url: string) {
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("Pay link copied");
+    } catch {
+      toast.error("Could not copy — select the link field manually");
+    }
+  }
 
   const invoiceQuery = useQuery({
     queryKey: queryKeys.invoices.detail(invoiceId),
@@ -201,6 +212,33 @@ export function InvoiceDetailModal({
                   Keep it
                 </Button>
               </div>
+            </div>
+          ) : null}
+
+          {invoice.paymentLinkUrl && invoice.status !== "VOID" ? (
+            <div className="rounded-card border border-border bg-surface-2/40 p-4">
+              <p className="label-micro mb-2">Shareable pay link</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  readOnly
+                  value={invoice.paymentLinkUrl}
+                  aria-label="Stripe payment link"
+                  onFocus={(event) => event.currentTarget.select()}
+                  className="min-w-0 flex-1 rounded-input border border-border bg-surface px-3 py-2 text-xs text-fg"
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void copyPayLink(invoice.paymentLinkUrl ?? "")}
+                >
+                  <Copy className="size-3.5" aria-hidden="true" />
+                  Copy
+                </Button>
+              </div>
+              <p className="mt-2 text-xs text-muted">
+                Stripe hosts checkout; this invoice flips to PAID automatically
+                when payment clears through the verified webhook.
+              </p>
             </div>
           ) : null}
 

@@ -177,6 +177,7 @@ export interface Invoice {
   issuedAt: string | null;
   dueAt: string | null;
   paidAt: string | null;
+  paymentLinkUrl?: string | null;
   notes: string | null;
   createdAt: string;
   updatedAt: string;

@@ -531,8 +531,10 @@ model EstimateLineItem {
 }
 
 model Invoice {
-  id          String    @id @default(cuid())
-  workspaceId String
+  id                    String    @id @default(cuid())
+  workspaceId           String
+  stripePaymentLinkId   String?   @unique
+  stripePaymentLinkUrl  String?
   number      String
   title       String
   status      String    @default("DRAFT")
@@ -543,10 +545,11 @@ model Invoice {
   amountPaid  Int       @default(0)
   issuedAt    DateTime?
   dueAt       DateTime?
-  paidAt      DateTime?
-  notes       String?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  paidAt        DateTime?
+  notes         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  webhooks      WebhookEvent[]
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   customer  Company   @relation(fields: [customerId], references: [id], onDelete: Cascade)
@@ -723,4 +726,16 @@ model AutomationRun {
 
   @@index([workspaceId, createdAt])
   @@index([ruleId, createdAt])
+}
+
+/// One row per processed Stripe event id so webhook retries stay idempotent.
+model WebhookEvent {
+  id        String    @id
+  type      String
+  invoiceId String?
+  createdAt DateTime  @default(now())
+
+  invoice Invoice? @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
 }

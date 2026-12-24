@@ -1223,6 +1223,11 @@ const invoices = {
     execute<Page<Invoice>>("/invoices", { query }),
   create: (input: CreateInvoiceInput): Promise<Invoice> =>
     execute<Invoice>("/invoices", { method: "POST", body: input }),
+  fromJob: (jobId: string): Promise<Invoice> =>
+    execute<Invoice>("/invoices/from-job", {
+      method: "POST",
+      body: { jobId },
+    }),
   get: (id: string): Promise<Invoice> =>
     execute<Invoice>(`/invoices/${encodeURIComponent(id)}`),
   update: (id: string, input: UpdateInvoiceInput): Promise<Invoice> =>

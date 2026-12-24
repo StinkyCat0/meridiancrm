@@ -9,6 +9,7 @@ export async function createTestApp(): Promise<FastifyInstance> {
 const DELETE_ORDER = [
   "Attachment",
   "Payment",
+  "WebhookEvent",
   "Expense",
   "Communication",
   "AutomationRun",

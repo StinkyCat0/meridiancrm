@@ -28,7 +28,9 @@ import {
   notFound,
   pageMeta,
   parseOrThrow,
+  serviceUnavailable,
 } from "../lib/http.js";
+import { createPaymentLink, stripeSecretKey } from "../lib/stripe.js";
 import {
   createWithDocumentNumber,
   customerSelect,
@@ -68,6 +70,7 @@ function toInvoice(row: InvoiceRow, now = new Date()): Invoice {
     issuedAt: iso(row.issuedAt),
     dueAt: iso(row.dueAt),
     paidAt: iso(row.paidAt),
+    paymentLinkUrl: row.stripePaymentLinkUrl ?? null,
     notes: row.notes,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -105,6 +108,8 @@ const listQuerySchema = paginationSchema.extend({
 
 const idParamsSchema = z.object({ id: z.string().min(1).max(64) });
 
+const fromJobSchema = z.object({ jobId: z.string().trim().min(1).max(64) });
+
 const OVERDUE_STATUSES: readonly InvoiceStatus[] = ["SENT", "PARTIAL"];
 
 async function loadInvoiceRow(
@@ -124,13 +129,14 @@ async function loadInvoiceRow(
  * invoice update. Positive deltas are receipts; negative deltas are corrections
  * and are always booked as ADJUSTMENT so reporting can separate them.
  */
-async function recordPaymentDelta(
+export async function recordPaymentDelta(
   tx: Prisma.TransactionClient,
   input: {
     workspaceId: string;
     invoiceId: string;
     delta: number;
-    actorId: string;
+    // Webhook-driven receipts have no acting user; the ledger allows null.
+    actorId?: string | null;
     method?: PaymentMethod;
     reference?: string | null;
     receivedAt?: Date;
@@ -145,7 +151,7 @@ async function recordPaymentDelta(
       method: input.delta > 0 ? (input.method ?? "CARD") : "ADJUSTMENT",
       reference: input.reference ?? null,
       receivedAt: input.receivedAt ?? new Date(),
-      recordedById: input.actorId,
+      recordedById: input.actorId ?? null,
     },
   });
 }
@@ -393,6 +399,116 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
       });
 
       return reply.status(201).send(toInvoice(created));
+    },
+  );
+
+  app.post(
+    "/invoices/from-job",
+    {
+      preHandler: authenticate,
+      schema: {
+        tags: ["invoices"],
+        summary: "Create or reuse an invoice and its Stripe pay link for a job",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      // Fail before any side effect while payments are unconfigured.
+      if (!stripeSecretKey()) throw serviceUnavailable();
+      const input = parseOrThrow(fromJobSchema, request.body);
+
+      const job = await prisma.job.findFirst({
+        where: { id: input.jobId, workspaceId: auth.workspaceId },
+        select: {
+          id: true,
+          number: true,
+          title: true,
+          customerId: true,
+          locationId: true,
+          total: true,
+          subtotal: true,
+          customer: { select: { name: true } },
+        },
+      });
+      if (!job) throw notFound("Job");
+
+      let row = await prisma.invoice.findFirst({
+        where: {
+          workspaceId: auth.workspaceId,
+          jobId: job.id,
+          status: { not: "VOID" },
+        },
+        orderBy: { createdAt: "desc" },
+        include,
+      });
+      let created = false;
+
+      if (!row) {
+        const amount = job.total > 0 ? job.total : job.subtotal;
+        if (amount <= 0) {
+          throw badRequest("Set the job amount before creating a pay link");
+        }
+        row = await createWithDocumentNumber(
+          auth.workspaceId,
+          "INV",
+          async (tx, number) =>
+            tx.invoice.create({
+              data: {
+                workspaceId: auth.workspaceId,
+                number,
+                title: `${job.number} · ${job.title}`,
+                status: "SENT",
+                customerId: job.customerId,
+                locationId: job.locationId,
+                jobId: job.id,
+                amount,
+                issuedAt: new Date(),
+              },
+              include,
+            }),
+        );
+        created = true;
+      }
+
+      if (!row.stripePaymentLinkId || !row.stripePaymentLinkUrl) {
+        const workspace = await prisma.workspace.findUnique({
+          where: { id: auth.workspaceId },
+          select: { currency: true },
+        });
+        const link = await createPaymentLink({
+          amountCents: row.amount,
+          currency: workspace?.currency ?? "USD",
+          name: `Invoice ${row.number} — ${job.customer.name}`,
+          description: `${job.number} · ${job.title}`,
+          invoiceId: row.id,
+        });
+        row = await prisma.invoice.update({
+          where: { id: row.id },
+          data: {
+            stripePaymentLinkId: link.id,
+            stripePaymentLinkUrl: link.url,
+          },
+          include,
+        });
+      }
+
+      if (created) {
+        await audit({
+          workspaceId: auth.workspaceId,
+          actorId: auth.userId,
+          action: "invoice.created",
+          entityType: "invoice",
+          entityId: row.id,
+          metadata: {
+            number: row.number,
+            amount: row.amount,
+            via: "pay-link",
+          },
+        });
+      }
+
+      return reply.status(created ? 201 : 200).send(toInvoice(row));
     },
   );
 

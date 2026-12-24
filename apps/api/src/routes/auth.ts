@@ -240,11 +240,14 @@ const CLEAR_EMAIL_CODE = {
  * Studio is not configured (test/dev) the code is stored but not sent.
  * Delivery failures clear the stored code and surface a generic 502.
  */
-async function storeAndSendEmailMfaCode(user: {
-  id: string;
-  email: string;
-  name: string;
-}): Promise<void> {
+async function storeAndSendEmailMfaCode(
+  user: {
+    id: string;
+    email: string;
+    name: string;
+  },
+  workspaceId?: string,
+): Promise<void> {
   const code = generateEmailMfaCode();
   const expiresAt = new Date(Date.now() + MFA_EMAIL_CODE_TTL_SECONDS * 1000);
 
@@ -269,7 +272,35 @@ async function storeAndSendEmailMfaCode(user: {
         expiresInMinutes: MFA_EMAIL_CODE_TTL_SECONDS / 60,
       },
     });
-  } catch {
+    if (workspaceId) {
+      await audit({
+        workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_email_sent",
+        entityType: "user",
+        entityId: user.id,
+        metadata: { expiresInMinutes: MFA_EMAIL_CODE_TTL_SECONDS / 60 },
+      });
+    }
+  } catch (error) {
+    const reason =
+      error instanceof WebsiteStudioError ? error.reason : "unknown";
+    const status = error instanceof WebsiteStudioError ? error.status : null;
+    console.warn("[email] delivery failed", {
+      tag: "mfa-email",
+      reason,
+      status,
+    });
+    if (workspaceId) {
+      await audit({
+        workspaceId,
+        actorId: user.id,
+        action: "auth.mfa_email_failed",
+        entityType: "user",
+        entityId: user.id,
+        metadata: { reason, status },
+      });
+    }
     await prisma.user.update({
       where: { id: user.id },
       data: { ...CLEAR_EMAIL_CODE },
@@ -278,12 +309,15 @@ async function storeAndSendEmailMfaCode(user: {
   }
 }
 
-async function sendEmailMfaChallenge(user: {
-  id: string;
-  email: string;
-  name: string;
-}) {
-  await storeAndSendEmailMfaCode(user);
+async function sendEmailMfaChallenge(
+  user: {
+    id: string;
+    email: string;
+    name: string;
+  },
+  workspaceId?: string,
+) {
+  await storeAndSendEmailMfaCode(user, workspaceId);
   return {
     mfaRequired: true as const,
     challengeToken: await createMfaChallenge(user.id),
@@ -510,7 +544,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         throw unauthorized("This account is not attached to a workspace");
 
       if (user.mfaEnabled) {
-        return reply.status(200).send(await sendEmailMfaChallenge(user));
+        return reply
+          .status(200)
+          .send(await sendEmailMfaChallenge(user, membership.workspaceId));
       }
 
       const role = membership.role as Role;
@@ -678,7 +714,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         );
       }
 
-      await storeAndSendEmailMfaCode(user);
+      await storeAndSendEmailMfaCode(user, auth.workspaceId);
       return reply.status(200).send({
         sent: true as const,
         expiresIn: MFA_EMAIL_CODE_TTL_SECONDS,
@@ -848,7 +884,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       const { user, membership } = await resolveCrmIdentity(claims.email);
 
       if (user.mfaEnabled) {
-        return reply.status(200).send(await sendEmailMfaChallenge(user));
+        return reply
+          .status(200)
+          .send(await sendEmailMfaChallenge(user, membership.workspaceId));
       }
 
       const role = membership.role as Role;
@@ -942,7 +980,9 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         const { user, membership } = await resolveCrmIdentity(preview.email);
 
         if (user.mfaEnabled) {
-          return reply.status(200).send(await sendEmailMfaChallenge(user));
+          return reply
+            .status(200)
+            .send(await sendEmailMfaChallenge(user, membership.workspaceId));
         }
 
         const role = membership.role as Role;

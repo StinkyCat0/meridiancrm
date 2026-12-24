@@ -1,12 +1,13 @@
 import { api, type Job, type JobStatus } from "@meridian/api-client";
+import { JOB_STATUS_META } from "@meridian/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { format } from "date-fns";
 import {
   AlertTriangle,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
   Clock,
+  RefreshCw,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
@@ -18,9 +19,9 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { Select } from "../../components/ui/Select";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { queryKeys } from "../../lib/query";
-import { cn } from "../../lib/utils";
+import { cn, formatDate } from "../../lib/utils";
 import { apiErrorMessage } from "../companies/lib";
-import { useMembers } from "../operations/shared";
+import { JobStatusBadge, useMembers } from "../operations/shared";
 
 const HOUR_START = 7;
 const HOUR_END = 19;
@@ -34,35 +35,32 @@ const HOURS = Array.from(
   (_, index) => HOUR_START + index,
 );
 
-const TECH_COLORS = [
-  "#22d3ee",
-  "#8b5cf6",
-  "#fbbf24",
-  "#34d399",
-  "#fb7185",
-  "#60a5fa",
-  "#a3e635",
-  "#f472b6",
-];
-
 const UTC_TIME = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
   minute: "2-digit",
   timeZone: "UTC",
 });
 
-const STATUS_TONE: Record<
-  JobStatus,
-  "neutral" | "accent" | "warning" | "success" | "danger"
-> = {
-  UNSCHEDULED: "neutral",
-  SCHEDULED: "accent",
-  DISPATCHED: "warning",
-  IN_PROGRESS: "warning",
-  COMPLETED: "success",
-  CANCELED: "danger",
-  NO_SHOW: "danger",
+type StatusTone = "accent" | "success" | "warning" | "danger" | "neutral";
+
+/** Booking tile edge and tint per status tone; every color is a theme token. */
+const TILE_TONE: Record<StatusTone, string> = {
+  accent: "border-l-accent bg-accent/10 text-accent",
+  success: "border-l-success bg-success/10 text-success",
+  warning: "border-l-warning bg-warning/10 text-warning",
+  danger: "border-l-danger bg-danger/10 text-danger",
+  neutral: "border-l-border bg-white/5 text-muted",
 };
+
+/** Legend order; only statuses that actually have tiles this week are shown. */
+const LEGEND_STATUS_ORDER: JobStatus[] = [
+  "SCHEDULED",
+  "DISPATCHED",
+  "IN_PROGRESS",
+  "COMPLETED",
+  "CANCELED",
+  "NO_SHOW",
+];
 
 function shiftDayKey(key: string, days: number): string {
   const date = new Date(`${key}T00:00:00.000Z`);
@@ -80,15 +78,6 @@ function startOfUtcWeek(dateKey: string): string {
   const date = new Date(`${dateKey}T00:00:00.000Z`);
   const offset = (date.getUTCDay() + 6) % 7;
   return shiftDayKey(dateKey, -offset);
-}
-
-function colorForTechnician(technicianId: string | null): string {
-  if (!technicianId) return "#94a3b8";
-  let hash = 0;
-  for (let index = 0; index < technicianId.length; index += 1) {
-    hash = (hash * 31 + technicianId.charCodeAt(index)) >>> 0;
-  }
-  return TECH_COLORS[hash % TECH_COLORS.length] ?? "#22d3ee";
 }
 
 function formatTimeRange(job: Job): string {
@@ -301,36 +290,15 @@ export default function CalendarPage() {
     [jobs],
   );
 
+  const legendStatuses = useMemo(() => {
+    const present = new Set(segments.map((segment) => segment.job.status));
+    return LEGEND_STATUS_ORDER.filter((status) => present.has(status));
+  }, [segments]);
+
   const filterName = technicianOptions.find(
     (option) => option.id === assigneeFilter,
   )?.name;
   const hasFilters = Boolean(assigneeFilter);
-
-  const agendaDays = useMemo(
-    () =>
-      days.map((dayKey) => ({
-        dayKey,
-        jobs: jobs
-          .filter((job) => {
-            if (!job.scheduledStart) return false;
-            const start = new Date(job.scheduledStart);
-            return (
-              !Number.isNaN(start.getTime()) &&
-              start.toISOString().slice(0, 10) === dayKey
-            );
-          })
-          .sort((left, right) => {
-            const leftTime = left.scheduledStart
-              ? new Date(left.scheduledStart).getTime()
-              : 0;
-            const rightTime = right.scheduledStart
-              ? new Date(right.scheduledStart).getTime()
-              : 0;
-            return leftTime - rightTime;
-          }),
-      })),
-    [days, jobs],
-  );
 
   function changeWeek(direction: number) {
     setAnchorKey(shiftDayKey(weekStartKey, direction * 7));
@@ -353,83 +321,47 @@ export default function CalendarPage() {
 
       <Card className="p-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1">
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-label="Previous week"
-                onClick={() => changeWeek(-1)}
-              >
-                <ChevronLeft className="size-4" aria-hidden="true" />
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  setAnchorKey(new Date().toISOString().slice(0, 10))
-                }
-              >
-                This week
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                aria-label="Next week"
-                onClick={() => changeWeek(1)}
-              >
-                <ChevronRight className="size-4" aria-hidden="true" />
-              </Button>
-            </div>
-            <p className="text-sm font-medium text-fg">
-              {format(dateFromKey(weekStartKey), "MMM d")} –{" "}
-              {format(dateFromKey(weekEndKey), "MMM d, yyyy")}
-              <span className="ml-1.5 text-[10px] font-normal text-muted">
-                UTC
-              </span>
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={assigneeFilter}
-              aria-label="Filter calendar by technician"
-              onChange={(event) => setAssigneeFilter(event.target.value)}
-              className="w-full sm:w-[220px]"
+          <div className="flex items-center gap-1">
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="Previous week"
+              onClick={() => changeWeek(-1)}
             >
-              <option value="">All technicians</option>
-              {technicianOptions.map((technician) => (
-                <option key={technician.id} value={technician.id}>
-                  {technician.name}
-                </option>
-              ))}
-            </Select>
+              <ChevronLeft className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                setAnchorKey(new Date().toISOString().slice(0, 10))
+              }
+            >
+              This week
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="Next week"
+              onClick={() => changeWeek(1)}
+            >
+              <ChevronRight className="size-4" aria-hidden="true" />
+            </Button>
           </div>
-        </div>
-        {technicians.length > 0 ? (
-          <ul className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
-            {technicians.map((technician) => (
-              <li
-                key={technician.id}
-                className="flex items-center gap-1.5 text-[10px] text-muted"
-              >
-                <span
-                  className="size-2 rounded-full"
-                  style={{ backgroundColor: colorForTechnician(technician.id) }}
-                  aria-hidden="true"
-                />
+          <Select
+            value={assigneeFilter}
+            aria-label="Filter calendar by technician"
+            onChange={(event) => setAssigneeFilter(event.target.value)}
+            className="w-full sm:w-[220px]"
+          >
+            <option value="">All technicians</option>
+            {technicianOptions.map((technician) => (
+              <option key={technician.id} value={technician.id}>
                 {technician.name}
-              </li>
+              </option>
             ))}
-            <li className="flex items-center gap-1.5 text-[10px] text-muted">
-              <span
-                className="size-2 rounded-full"
-                style={{ backgroundColor: colorForTechnician(null) }}
-                aria-hidden="true"
-              />
-              Unassigned
-            </li>
-          </ul>
-        ) : null}
+          </Select>
+        </div>
       </Card>
 
       {unscheduledCount > 0 ? (
@@ -466,26 +398,11 @@ export default function CalendarPage() {
       {jobsQuery.isPending ? (
         <CalendarSkeleton />
       ) : jobsQuery.isError ? (
-        <Card className="p-6">
-          <div className="flex flex-col items-center text-center">
-            <span className="flex size-11 items-center justify-center rounded-full border border-danger/30 bg-danger/10 text-danger">
-              <AlertTriangle className="size-5" aria-hidden="true" />
-            </span>
-            <p className="mt-3 text-sm font-medium text-fg">
-              Could not load the calendar.
-            </p>
-            <p className="mt-1 max-w-sm text-sm leading-relaxed text-muted">
-              {apiErrorMessage(jobsQuery.error)}
-            </p>
-            <Button
-              variant="secondary"
-              className="mt-4"
-              onClick={() => void jobsQuery.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
-        </Card>
+        <SectionError
+          title="Could not load the calendar."
+          error={jobsQuery.error}
+          onRetry={() => void jobsQuery.refetch()}
+        />
       ) : jobs.length === 0 ? (
         <EmptyState
           icon={<CalendarDays />}
@@ -512,23 +429,43 @@ export default function CalendarPage() {
         />
       ) : (
         <>
-          <Card className="overflow-hidden p-0">
-            <div className="overflow-x-auto">
+          <Card className="overflow-hidden">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3">
+              <h2 className="text-sm font-medium tracking-tight text-fg">
+                {formatDate(dateFromKey(weekStartKey), "MMM d")} –{" "}
+                {formatDate(dateFromKey(weekEndKey), "MMM d, yyyy")}
+                <span className="ml-1.5 text-[10px] font-normal text-muted">
+                  UTC
+                </span>
+              </h2>
+              <p className="text-xs text-muted">
+                Workweek · <span className="num text-fg">{total}</span>{" "}
+                {total === 1 ? "job" : "jobs"} booked
+              </p>
+            </div>
+
+            <div
+              role="region"
+              aria-label="Weekday calendar"
+              tabIndex={0}
+              className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+            >
               <div className="min-w-[880px]">
-                <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-border">
+                <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))] border-b border-border">
                   <div aria-hidden="true" />
                   {days.map((dayKey) => {
                     const isToday = dayKey === todayKey;
                     return (
                       <div
                         key={dayKey}
+                        aria-current={isToday ? "date" : undefined}
                         className={cn(
                           "border-l border-border px-2 py-2 text-center",
-                          isToday && "bg-accent/5",
+                          isToday && "bg-accent/10",
                         )}
                       >
                         <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted">
-                          {format(dateFromKey(dayKey), "EEE")}
+                          {formatDate(dateFromKey(dayKey), "EEE")}
                         </p>
                         <p
                           className={cn(
@@ -536,13 +473,19 @@ export default function CalendarPage() {
                             isToday ? "text-accent" : "text-fg",
                           )}
                         >
-                          {format(dateFromKey(dayKey), "d")}
+                          {formatDate(dateFromKey(dayKey), "d")}
+                          {isToday ? (
+                            <span className="ml-1 text-[10px] font-normal text-muted">
+                              · Today
+                            </span>
+                          ) : null}
                         </p>
                       </div>
                     );
                   })}
                 </div>
-                <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))]">
+
+                <div className="grid grid-cols-[64px_repeat(7,minmax(0,1fr))]">
                   <div
                     className="relative"
                     style={{ height: GRID_HEIGHT }}
@@ -569,7 +512,10 @@ export default function CalendarPage() {
                       <div
                         key={dayKey}
                         role="group"
-                        aria-label={format(dateFromKey(dayKey), "EEEE, MMMM d")}
+                        aria-label={formatDate(
+                          dateFromKey(dayKey),
+                          "EEEE, MMMM d",
+                        )}
                         className={cn(
                           "relative border-l border-border",
                           isToday && "bg-accent/[0.03]",
@@ -601,9 +547,8 @@ export default function CalendarPage() {
                                 HOUR_HEIGHT -
                                 2,
                             );
-                            const color = colorForTechnician(
-                              segment.job.assignee?.id ?? null,
-                            );
+                            const statusMeta =
+                              JOB_STATUS_META[segment.job.status];
                             return (
                               <button
                                 key={`${segment.job.id}-${dayIndex}`}
@@ -614,31 +559,38 @@ export default function CalendarPage() {
                                   )
                                 }
                                 title={`${segment.job.number} · ${segment.job.title} · ${segment.job.customer.name} · ${segment.job.location.line1}, ${segment.job.location.city}`}
-                                aria-label={`${segment.job.number} ${segment.job.title} for ${segment.job.customer.name}, ${formatTimeRange(segment.job)}, ${segment.job.status}`}
-                                className="absolute overflow-hidden rounded-md border border-white/5 px-1.5 py-1 text-left transition-colors hover:border-white/25 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                aria-label={`${segment.job.number} ${segment.job.title} for ${segment.job.customer.name}, ${formatTimeRange(segment.job)}, ${statusMeta.label}`}
+                                className={cn(
+                                  "absolute overflow-hidden rounded-md border border-white/5 px-1.5 py-1 text-left transition-colors hover:border-white/25 focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                                  "border-l-2",
+                                  TILE_TONE[statusMeta.tone],
+                                )}
                                 style={{
                                   top: top + 1,
                                   height,
                                   left: `calc(${(segment.col / segment.cols) * 100}% + 2px)`,
                                   width: `calc(${100 / segment.cols}% - 4px)`,
-                                  borderLeft: `3px solid ${color}`,
-                                  backgroundColor: `${color}24`,
                                 }}
                               >
-                                <span className="block truncate text-[11px] font-medium leading-4 text-fg">
-                                  {segment.job.title}
-                                </span>
                                 {height >= 34 ? (
-                                  <span className="block truncate text-[10px] leading-4 text-muted">
+                                  <span className="num block truncate text-[10px] leading-4">
                                     {formatTimeRange(segment.job)}
                                   </span>
                                 ) : null}
+                                <span className="block truncate text-[11px] font-medium leading-4 text-fg">
+                                  {segment.job.title}
+                                </span>
                                 {height >= 50 ? (
+                                  <span className="block truncate text-[10px] leading-4 text-muted">
+                                    {segment.job.customer.name}
+                                  </span>
+                                ) : null}
+                                {height >= 66 ? (
                                   <Badge
-                                    tone={STATUS_TONE[segment.job.status]}
+                                    tone={statusMeta.tone}
                                     className="mt-1"
                                   >
-                                    {segment.job.status.replaceAll("_", " ")}
+                                    {statusMeta.label}
                                   </Badge>
                                 ) : null}
                               </button>
@@ -663,6 +615,18 @@ export default function CalendarPage() {
                 </div>
               </div>
             </div>
+
+            {legendStatuses.length > 0 ? (
+              <div
+                role="group"
+                aria-label="Booking status legend"
+                className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3"
+              >
+                {legendStatuses.map((status) => (
+                  <JobStatusBadge key={status} status={status} />
+                ))}
+              </div>
+            ) : null}
           </Card>
 
           {outOfHours > 0 ? (
@@ -671,77 +635,44 @@ export default function CalendarPage() {
               7:00–19:00 grid and are clipped.
             </p>
           ) : null}
-
-          <div className="space-y-3 lg:hidden">
-            <h2 className="text-sm font-medium text-fg">Day agenda</h2>
-            {agendaDays.map(({ dayKey, jobs: dayJobs }) => {
-              if (dayJobs.length === 0) return null;
-              return (
-                <Card key={dayKey} className="p-3">
-                  <div className="flex items-baseline justify-between gap-2 border-b border-border pb-2">
-                    <p className="text-sm font-medium text-fg">
-                      {format(dateFromKey(dayKey), "EEEE, MMM d")}
-                    </p>
-                    <span className="num text-[10px] text-muted">
-                      {dayJobs.length} job{dayJobs.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                  <ul className="divide-y divide-border">
-                    {dayJobs.map((job) => {
-                      const color = colorForTechnician(
-                        job.assignee?.id ?? null,
-                      );
-                      return (
-                        <li key={job.id}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              navigate(
-                                `/app/schedule?job=${encodeURIComponent(job.id)}`,
-                              )
-                            }
-                            className="flex w-full items-center gap-3 py-2.5 text-left transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
-                          >
-                            <span
-                              className="h-8 w-1 shrink-0 rounded-full"
-                              style={{ backgroundColor: color }}
-                              aria-hidden="true"
-                            />
-                            <span className="w-20 shrink-0">
-                              <span className="num block text-[11px] text-fg">
-                                {job.scheduledStart
-                                  ? UTC_TIME.format(
-                                      new Date(job.scheduledStart),
-                                    )
-                                  : "Unscheduled"}
-                              </span>
-                              <span className="block text-[10px] text-muted">
-                                {job.durationMinutes} min
-                              </span>
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-sm font-medium text-fg">
-                                {job.title}
-                              </span>
-                              <span className="block truncate text-xs text-muted">
-                                {job.customer.name} · {job.location.label}
-                              </span>
-                            </span>
-                            <Badge tone={STATUS_TONE[job.status]}>
-                              {job.status.replaceAll("_", " ")}
-                            </Badge>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </Card>
-              );
-            })}
-          </div>
         </>
       )}
     </div>
+  );
+}
+
+function SectionError({
+  title,
+  error,
+  onRetry,
+}: {
+  title: string;
+  error: unknown;
+  onRetry: () => void;
+}) {
+  return (
+    <Card className="p-5">
+      <div className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-danger/30 bg-danger/10 text-danger">
+          <AlertTriangle className="size-4" aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-fg">{title}</p>
+          <p className="mt-1 text-sm leading-relaxed text-muted">
+            {apiErrorMessage(error)}
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="mt-3"
+            onClick={onRetry}
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Try again
+          </Button>
+        </div>
+      </div>
+    </Card>
   );
 }
 

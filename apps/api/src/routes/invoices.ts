@@ -557,6 +557,47 @@ export async function invoiceRoutes(app: FastifyInstance): Promise<void> {
     },
   );
 
+  app.post(
+    "/invoices/:id/pay-link",
+    {
+      preHandler: authenticate,
+      schema: {
+        tags: ["invoices"],
+        summary: "Attach a Stripe pay link to an existing invoice",
+        security: [{ bearerAuth: [] }],
+      },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      // Explicit action fails loudly while payments are unconfigured.
+      if (!stripeSecretKey()) throw serviceUnavailable();
+      const { id } = parseOrThrow(idParamsSchema, request.params);
+      const existing = await loadInvoiceRow(auth.workspaceId, id);
+      if (existing.status === "VOID") {
+        throw badRequest("Voided invoices cannot receive a pay link");
+      }
+      await attachPaymentLink({
+        workspaceId: auth.workspaceId,
+        invoiceId: id,
+        customerName: existing.customer?.name ?? "Customer",
+        description: existing.notes ?? existing.title,
+      });
+      const row = await loadInvoiceRow(auth.workspaceId, id);
+      await audit({
+        workspaceId: auth.workspaceId,
+        actorId: auth.userId,
+        action: "invoice.pay_link",
+        entityType: "invoice",
+        entityId: id,
+        metadata: {
+          number: row.number,
+          linked: Boolean(row.stripePaymentLinkUrl),
+        },
+      });
+      return reply.send(toInvoice(row));
+    },
+  );
+
   app.get(
     "/invoices/:id",
     {
